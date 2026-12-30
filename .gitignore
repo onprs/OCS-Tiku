@@ -5,7 +5,10 @@ venv/
 .venv/
 node_modules/
 build/
-dist/
+/dist/
+internal/webui/dist/app.wasm
+internal/webui/dist/app.wasm.gz
+internal/webui/dist/wasm_exec.js
 *.spec.bak
 /ocs-tiku
 /ocs-tiku.exe

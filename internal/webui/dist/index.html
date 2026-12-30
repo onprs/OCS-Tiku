@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
+    <title>OCS 题库</title>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0f172a;
+        color: #e2e8f0;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      #mygo {
+        width: 100%;
+        height: 100%;
+      }
+      #boot-status {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        color: #94a3b8;
+        background: #0f172a;
+        z-index: 10;
+      }
+      #boot-status[hidden] {
+        display: none;
+      }
+      @media (prefers-color-scheme: light) {
+        html, body, #boot-status {
+          background: #f8fafc;
+          color: #475569;
+        }
+      }
+    </style>
+    <script src="/wasm_exec.js"></script>
+  </head>
+  <body>
+    <div id="mygo"></div>
+    <div id="boot-status">正在加载 OCS 题库界面...</div>
+    <script>
+      (async function () {
+        const status = document.getElementById("boot-status");
+        try {
+          const go = new Go();
+          let instance;
+          if (WebAssembly.instantiateStreaming) {
+            try {
+              const result = await WebAssembly.instantiateStreaming(fetch("/app.wasm"), go.importObject);
+              instance = result.instance;
+            } catch (_) {
+              const resp = await fetch("/app.wasm");
+              if (!resp.ok) throw new Error("HTTP " + resp.status);
+              const bytes = await resp.arrayBuffer();
+              const result = await WebAssembly.instantiate(bytes, go.importObject);
+              instance = result.instance;
+            }
+          } else {
+            const resp = await fetch("/app.wasm");
+            if (!resp.ok) throw new Error("HTTP " + resp.status);
+            const bytes = await resp.arrayBuffer();
+            const result = await WebAssembly.instantiate(bytes, go.importObject);
+            instance = result.instance;
+          }
+          if (status) status.hidden = true;
+          go.run(instance);
+        } catch (err) {
+          if (status) {
+            status.textContent = "界面加载失败: " + (err && err.message ? err.message : String(err));
+          }
+          console.error(err);
+        }
+      })();
+    </script>
+  </body>
+</html>

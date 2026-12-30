@@ -1,0 +1,357 @@
+package uiapp_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/onprs/OCS-Tiku/internal/uiapp"
+)
+
+type recordedReq struct {
+	Method string
+	Path   string
+	Body   map[string]any
+}
+
+type mockEnv struct {
+	mu             sync.Mutex
+	requests       []recordedReq
+	settings       uiapp.SettingsData
+	completed      atomic.Bool
+	detailRequests atomic.Int32
+	server         *httptest.Server
+}
+
+func newMockEnv(t *testing.T) *mockEnv {
+	t.Helper()
+	capZero := uiapp.Capability{}
+	env := &mockEnv{
+		settings: uiapp.SettingsData{
+			Services: map[string]uiapp.ServiceConfig{
+				"deepseek": {
+					Name:     "DeepSeek",
+					Protocol: "openai-chat",
+					BaseURL:  "https://api.deepseek.com",
+					APIKey:   "existing-test-key",
+					Vendor:   "deepseek",
+				},
+			},
+			Templates: []uiapp.ServiceTemplate{
+				{ID: "deepseek", Name: "DeepSeek", Protocol: "openai-chat", BaseURL: "https://api.deepseek.com", Vendor: "deepseek"},
+				{ID: "alibaba-cn", Name: "通义千问", Protocol: "openai-chat", BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", Vendor: "alibaba-cn"},
+			},
+			Protocols: []uiapp.ProtocolInfo{
+				{ID: "openai-chat", Label: "OpenAI 兼容"},
+			},
+			Answer: uiapp.AnswerConfig{
+				Temperature: 0.1,
+				MaxRetries:  2,
+				Answer:      uiapp.ModelConfig{Service: "deepseek", Model: "saved-model", Vision: "off", ToolCall: "off", ReasoningEffort: "max"},
+				Caption:     uiapp.ModelConfig{Vision: "auto", ToolCall: "auto"},
+				Agent:       uiapp.AgentConfig{Enabled: false, MaxIterations: 3},
+			},
+			Capability: map[string]uiapp.Capability{"answer": capZero, "caption": capZero},
+			Catalog:    uiapp.CatalogStatus{Origin: "builtin", Vendors: 2, Entries: 2},
+		},
+	}
+
+	retried := uiapp.RecordDetail{
+		RecordSummary: uiapp.RecordSummary{
+			ID:             2,
+			Timestamp:      "2026-01-01T12:01:00",
+			Type:           "judgement",
+			Status:         "complete",
+			ProcessedTitle: "TCP 是面向连接的协议",
+			Answer:         "对",
+			TotalTimeMS:    280,
+			RetryCount:     1,
+		},
+		RawOptions:       "对\n错",
+		ProcessedOptions: "对\n错",
+		RawContent:       "<answer>对</answer>",
+		AnswerModel:      "saved-model",
+		Attempts: []uiapp.AttemptRecord{
+			{Attempt: 1, Stage: "answer", Model: "saved-model", Status: "invalid", RawContent: "<answer>A</answer>", Error: "判断题答案必须为“对”或“错”，不能输出选项字母“A”", LatencyMS: 120},
+			{Attempt: 2, Stage: "retry", Model: "saved-model", Status: "ok", Answer: "对", RawContent: "<answer>对</answer>", LatencyMS: 160},
+		},
+		Calls: []uiapp.ModelCall{
+			{ID: 1, Slot: "answer", Model: "saved-model", Protocol: "openai-chat", PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15, LatencyMS: 120, Status: "ok"},
+			{ID: 2, Slot: "retry", Model: "saved-model", Protocol: "openai-chat", PromptTokens: 18, CompletionTokens: 4, TotalTokens: 22, LatencyMS: 160, Status: "ok"},
+		},
+	}
+
+	pendingOrDone := func() uiapp.RecordDetail {
+		status := "pending"
+		answer := ""
+		if env.completed.Load() {
+			status = "complete"
+			answer = "已完成答案"
+		}
+		return uiapp.RecordDetail{
+			RecordSummary: uiapp.RecordSummary{
+				ID:             1,
+				Timestamp:      "2026-01-01T12:00:00",
+				Type:           "single",
+				Status:         status,
+				ProcessedTitle: "等待处理的题目",
+				Answer:         answer,
+				TotalTimeMS:    100,
+			},
+			AnswerModel: "saved-model",
+		}
+	}
+
+	writeJSON := func(w http.ResponseWriter, status int, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+
+	env.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var bodyMap map[string]any
+		if r.Body != nil && r.ContentLength != 0 {
+			_ = json.NewDecoder(r.Body).Decode(&bodyMap)
+		}
+		env.mu.Lock()
+		env.requests = append(env.requests, recordedReq{Method: r.Method, Path: r.URL.Path, Body: bodyMap})
+		env.mu.Unlock()
+
+		switch {
+		case r.URL.Path == "/api/dashboard":
+			writeJSON(w, 200, uiapp.DashboardData{
+				Stats: uiapp.Stats{Today: 7, Total: 12, SuccessRate: 92, TodayTokens: 123, TotalTokens: 456},
+				DailyCounts: []uiapp.DailyCount{
+					{Date: "2026-12-28", Count: 5},
+					{Date: "2026-12-29", Count: 7},
+				},
+			})
+		case r.URL.Path == "/api/config":
+			writeJSON(w, 200, []map[string]any{{"name": "OCS超星LLM题库", "method": "post", "url": "http://127.0.0.1:8000/api/search"}})
+		case r.URL.Path == "/api/settings":
+			env.mu.Lock()
+			snap := env.settings
+			env.mu.Unlock()
+			writeJSON(w, 200, snap)
+		case r.URL.Path == "/api/settings/answer" && r.Method == http.MethodPut:
+			raw, _ := json.Marshal(bodyMap)
+			var ans uiapp.AnswerConfig
+			_ = json.Unmarshal(raw, &ans)
+			env.mu.Lock()
+			env.settings.Answer = ans
+			env.mu.Unlock()
+			writeJSON(w, 200, map[string]bool{"ok": true})
+		case strings.HasPrefix(r.URL.Path, "/api/services/") && r.Method == http.MethodPost:
+			id := strings.TrimPrefix(r.URL.Path, "/api/services/")
+			env.mu.Lock()
+			if _, exists := env.settings.Services[id]; exists {
+				env.mu.Unlock()
+				writeJSON(w, 409, map[string]string{"error": "服务标识已存在"})
+				return
+			}
+			raw, _ := json.Marshal(bodyMap)
+			var svc uiapp.ServiceConfig
+			_ = json.Unmarshal(raw, &svc)
+			env.settings.Services[id] = svc
+			env.mu.Unlock()
+			writeJSON(w, 201, map[string]bool{"ok": true})
+		case r.URL.Path == "/api/models/list":
+			writeJSON(w, 200, uiapp.ModelListResponse{Vendor: r.URL.Query().Get("vendor"), Models: []uiapp.ModelEntry{}})
+		case strings.HasPrefix(r.URL.Path, "/api/test/"):
+			writeJSON(w, 200, map[string]bool{"ok": true})
+		case r.URL.Path == "/api/records":
+			p := pendingOrDone()
+			writeJSON(w, 200, uiapp.RecordsResponse{
+				Records: []uiapp.RecordSummary{p.RecordSummary, retried.RecordSummary},
+				Total:   2,
+				Page:    1,
+				Pages:   1,
+			})
+		case r.URL.Path == "/api/records/1":
+			env.detailRequests.Add(1)
+			writeJSON(w, 200, pendingOrDone())
+		case r.URL.Path == "/api/records/2":
+			writeJSON(w, 200, retried)
+		default:
+			writeJSON(w, 404, map[string]string{"error": "not found"})
+		}
+	}))
+	t.Cleanup(env.server.Close)
+	return env
+}
+
+func waitForText(t *testing.T, tester *ui.Tester, needle string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		tester.Advance(10 * time.Millisecond)
+		for _, text := range tester.Texts() {
+			if strings.Contains(text, needle) {
+				return
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("等待文本 %q 超时，当前页面文本: %v", needle, tester.Texts())
+}
+
+func TestDashboardRecordsAndSettingsFlow(t *testing.T) {
+	env := newMockEnv(t)
+	application := uiapp.New(uiapp.Options{
+		Client:         uiapp.NewHTTPClient(env.server.URL),
+		InitialPath:    "/",
+		DisablePolling: true,
+	})
+	tester := ui.NewTester(application.View(), 1200, 820)
+	defer tester.Close()
+
+	// 1. 数据看板统计、OCS 配置展开与一键复制
+	waitForText(t, tester, "累计 456 tokens")
+	if err := tester.Click("展开配置"); err != nil {
+		t.Fatalf("点击展开配置失败: %v", err)
+	}
+	waitForText(t, tester, "OCS超星LLM题库")
+	if err := tester.Click("一键复制"); err != nil {
+		t.Fatalf("点击一键复制失败: %v", err)
+	}
+	tester.Advance(20 * time.Millisecond)
+	if !strings.Contains(tester.Clipboard(), "/api/search") {
+		t.Fatalf("剪贴板未写入 OCS 题库配置: %q", tester.Clipboard())
+	}
+
+	// 2. 切换到系统设置 -> 模型服务
+	if err := tester.Click("系统设置"); err != nil {
+		t.Fatalf("点击系统设置失败: %v", err)
+	}
+	waitForText(t, tester, "已配置的服务")
+	if err := tester.Click("通义千问"); err != nil {
+		t.Fatalf("点击通义千问模板失败: %v", err)
+	}
+	waitForText(t, tester, "服务标识")
+	if err := tester.Click("保存"); err != nil {
+		t.Fatalf("点击保存服务失败: %v", err)
+	}
+	waitForText(t, tester, "自定义服务")
+	waitForText(t, tester, "alibaba-cn")
+
+	// 再次点击 DeepSeek 模板按钮，应自动生成不冲突标识 deepseek-2 并保存不覆盖已有服务
+	env.mu.Lock()
+	if _, ok := env.settings.Services["alibaba-cn"]; !ok {
+		env.mu.Unlock()
+		t.Fatal("通义千问服务未写入后端")
+	}
+	env.mu.Unlock()
+	if err := tester.Click("自定义服务"); err != nil {
+		t.Fatalf("点击自定义服务失败: %v", err)
+	}
+	waitForText(t, tester, "服务标识")
+	if err := tester.Click("取消"); err != nil {
+		t.Fatalf("取消自定义服务失败: %v", err)
+	}
+	waitForText(t, tester, "自定义服务")
+	// 通过按钮角色精确点击添加服务中的 DeepSeek 模板按钮
+	if info, ok := tester.AccessByRole(ui.RoleButton, "DeepSeek"); ok {
+		tester.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
+	} else {
+		t.Fatal("未找到 DeepSeek 模板按钮")
+	}
+	waitForText(t, tester, "deepseek-2")
+	if err := tester.Click("保存"); err != nil {
+		t.Fatalf("点击保存第二个 DeepSeek 失败: %v", err)
+	}
+	waitForText(t, tester, "自定义服务")
+	env.mu.Lock()
+	if env.settings.Services["deepseek"].APIKey != "existing-test-key" {
+		env.mu.Unlock()
+		t.Fatal("新增同厂商服务覆盖了已有服务密钥")
+	}
+	if _, ok := env.settings.Services["deepseek-2"]; !ok {
+		env.mu.Unlock()
+		t.Fatal("未生成并保存 deepseek-2")
+	}
+	env.mu.Unlock()
+
+	// 3. 答题模型 Tab -> 连通性测试提交未保存草稿
+	if err := tester.Click("答题模型"); err != nil {
+		t.Fatalf("切换答题模型 Tab 失败: %v", err)
+	}
+	waitForText(t, tester, "回答模型")
+	if err := tester.Click("测试连通性"); err != nil {
+		t.Fatalf("点击测试连通性失败: %v", err)
+	}
+	waitForText(t, tester, "连通性测试通过")
+	env.mu.Lock()
+	foundTestReq := slices.ContainsFunc(env.requests, func(r recordedReq) bool {
+		return r.Method == http.MethodPost && r.Path == "/api/test/answer"
+	})
+	env.mu.Unlock()
+	if !foundTestReq {
+		t.Fatal("未发送 POST /api/test/answer 连通性请求")
+	}
+
+	// 4. 答题设置 Tab -> 不暴露内部提示词并保存
+	if err := tester.Click("答题设置"); err != nil {
+		t.Fatalf("切换答题设置 Tab 失败: %v", err)
+	}
+	waitForText(t, tester, "异常重试次数")
+	allTexts := strings.Join(tester.Texts(), "\n")
+	if strings.Contains(allTexts, "答题提示词") || strings.Contains(allTexts, "图片转述提示词") {
+		t.Fatal("答题设置不应暴露内部提示词")
+	}
+	if err := tester.Click("保存配置"); err != nil {
+		t.Fatalf("点击保存配置失败: %v", err)
+	}
+	waitForText(t, tester, "答题设置已更新")
+
+	// 5. 题库记录 -> 待处理详情自动轮询并停止
+	if err := tester.Click("题库记录"); err != nil {
+		t.Fatalf("切换题库记录失败: %v", err)
+	}
+	waitForText(t, tester, "等待处理的题目")
+	if err := tester.Click("等待处理的题目"); err != nil {
+		t.Fatalf("点击待处理记录失败: %v", err)
+	}
+	waitForText(t, tester, "处理中...")
+	env.completed.Store(true)
+	tester.Advance(1100 * time.Millisecond)
+	waitForText(t, tester, "已完成答案")
+	afterDone := env.detailRequests.Load()
+	tester.Advance(2500 * time.Millisecond)
+	time.Sleep(30 * time.Millisecond)
+	tester.Advance(10 * time.Millisecond)
+	if env.detailRequests.Load() != afterDone {
+		t.Fatalf("记录完成后仍继续轮询: before=%d after=%d", afterDone, env.detailRequests.Load())
+	}
+
+	// 6. 重试记录详情展示与窄屏适配
+	if err := tester.Click("关闭"); err != nil {
+		t.Fatalf("关闭详情弹窗失败: %v", err)
+	}
+	tester.Advance(20 * time.Millisecond)
+	if err := tester.Click("TCP 是面向连接的协议"); err != nil {
+		t.Fatalf("点击重试记录失败: %v", err)
+	}
+	waitForText(t, tester, "作答与重试记录")
+	waitForText(t, tester, "采纳答案：对")
+	tester.Resize(375, 812)
+	tester.Advance(20 * time.Millisecond)
+	if err := tester.Click("关闭"); err != nil {
+		t.Fatalf("窄屏下关闭弹窗失败: %v", err)
+	}
+
+	// 校验响应式编程规范零违规
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Errorf("存在未追踪的信号读取: %v", u)
+	}
+	if o := tester.OwnedWrites(); len(o) > 0 {
+		t.Errorf("存在非法的信号写入: %v", o)
+	}
+}

@@ -1,0 +1,23 @@
+{
+  "name": "OCS-Tiku",
+  "slug": "ocs-tiku",
+  "identifier": "io.github.onprs.ocstiku",
+  "version": "0.3.0",
+  "copyright": "OCS-Tiku",
+  "license": "MIT",
+  "main": "./cmd/ocs-tiku-desktop",
+  "icon": "resources/icon.png",
+  "out": "dist/desktop",
+  "windows": {
+    "displayName": "OCS 题库",
+    "installDirName": "OCS-Tiku"
+  },
+  "linux": {
+    "maintainer": "onprs <https://github.com/onprs/OCS-Tiku>",
+    "comment": "本地运行的 OCS 大模型题库服务",
+    "categories": ["Utility"],
+    "webview": false,
+    "command": "ocs-tiku-desktop",
+    "formats": ["deb", "appimage"]
+  }
+}

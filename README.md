@@ -1,12 +1,21 @@
 # OCS 题库
 
-本地运行的 OCS 大模型题库服务。接收题目与选项，调用已配置的模型返回答案，并在网页中查看请求记录、统计和模型设置。
+本地或服务器运行的 OCS 大模型题库服务。接收题目与选项，调用已配置的模型返回答案，并在桌面窗口或网页中查看请求记录、统计和模型设置。
 
 ## 安装与启动
 
-从 [Releases](https://github.com/onprs/OCS-Tiku/releases/latest) 下载对应系统与架构的可执行文件：Windows 选择 `.exe`，Linux 选择 `linux`，macOS 选择 `darwin`；x64 选择 `amd64`，ARM64 选择 `arm64`。无需安装 Go 或 Node.js。
+从 [Releases](https://github.com/onprs/OCS-Tiku/releases/latest) 按使用方式下载对应文件，无需安装 Go 或 Node.js。
 
-将文件放入一个可写目录，并重命名为 `ocs-tiku.exe`（Windows）或 `ocs-tiku`（Linux/macOS），在该目录打开终端启动。
+### 桌面客户端（推荐日常本机使用）
+
+启动后自动打开管理窗口并在本地启动题库服务，关闭窗口后最小化到系统托盘保持常驻。托盘菜单支持快速打开主窗口、复制 OCS 题库配置、在浏览器中打开、打开数据目录及设置开机自动启动。配置文件与数据库保存在系统应用数据目录。
+
+- **Windows**：下载安装程序 `ocs-tiku-setup-*-amd64.exe`（或 `arm64`）安装，或直接运行独立桌面程序 `ocs-tiku-desktop-*-windows-*.exe`。
+- **Linux**：下载 `.deb` 安装包（`sudo apt install ./ocs-tiku_*.deb`）或 `.AppImage`（赋予可执行权限后直接运行）。Linux 桌面端需要系统具备 GTK 4.14 及以上版本（如 Ubuntu 24.04+、Fedora 40+、Arch Linux）。
+
+### 单二进制（适合服务器部署与便携运行）
+
+无桌面图形依赖，覆盖 Windows、Linux、macOS 的 `amd64` 与 `arm64` 架构。将 `ocs-tiku-<版本>-<系统>-<架构>` 放入可写目录并重命名为 `ocs-tiku.exe`（Windows）或 `ocs-tiku`（Linux/macOS），在终端启动：
 
 Windows（PowerShell）：
 
@@ -21,18 +30,23 @@ chmod +x ocs-tiku
 ./ocs-tiku
 ```
 
-在浏览器中打开 http://127.0.0.1:8000 。首次启动会在当前目录创建 `config.yaml` 和 `ocs-tiku.db`。
+在浏览器中打开 `http://127.0.0.1:8000` 即可使用。首次启动会在当前目录创建 `config.yaml` 和 `ocs-tiku.db`。服务器部署可通过 `-listen 0.0.0.0:8000` 与 `-data-dir /path/to/data` 指定监听地址和数据目录。
 
-### 从源码启动
+### 从源码构建与启动
 
-需要 Git、Go 1.25 或更高版本、Node.js 22.12 或更高版本及 npm。
+需要 Git 与 Go 1.27.3 或更高版本。
 
 ```sh
 git clone https://github.com/onprs/OCS-Tiku.git
 cd OCS-Tiku
-npm --prefix frontend ci
-npm --prefix frontend run build
-go run .
+bash scripts/build-web.sh
+go run ./cmd/ocs-tiku
+```
+
+启动桌面客户端：
+
+```sh
+go run ./cmd/ocs-tiku-desktop
 ```
 
 ## 配置
@@ -51,7 +65,7 @@ go run .
 
 每条记录的详情会列出本次答题的模型调用次数、Token 用量与耗时，数据看板汇总当日与累计用量。
 
-在「数据看板」复制 OCS 题库配置，粘贴到 OCS 脚本的题库配置中。升级后请重新复制并保存题库配置，以使用 OCS 的图片题优化功能。服务默认仅监听本机，使用期间保持终端运行；按 Ctrl+C 停止。
+在「数据看板」复制 OCS 题库配置（桌面版也可从托盘菜单直接复制），粘贴到 OCS 脚本的题库配置中。升级后请重新复制并保存题库配置，以使用 OCS 的图片题优化功能。
 
 ## 环境变量
 
