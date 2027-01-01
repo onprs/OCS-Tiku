@@ -156,13 +156,14 @@ func (a *App) renderRecordsPage() {
 	})
 
 	narrow := ui.NewMemo(func() bool {
-		return c.Size().Get().Width < 760
+		return a.contentWidth(c) < 720
 	})
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.MaxWidth(1100),
-		s.Padding(20, 24, 24, 24),
+		s.MaxWidth(1180),
+		s.Shrink(0),
+		a.pagePadding(c),
 		s.Gap(16),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(10)).Children(func() {
@@ -201,10 +202,10 @@ func (a *App) renderRecordsPage() {
 			ui.Show(func() bool { return !narrow.Get() }, func() {
 				ui.Box().Style(
 					s.Width(s.Fill),
-					s.Columns(s.Tracks(s.Fixed(60), s.Fr(3), s.Fixed(82), s.Fr(2), s.Fixed(158))),
+					s.Columns(s.Tracks(s.Fixed(52), s.Fr(3), s.Fixed(76), s.Fr(2), s.Fixed(152))),
 					s.Background(colorSubtle),
 					s.BorderWidth(0, 0, 1, 0),
-					s.BorderColor(s.Palette.Border),
+					s.BorderColor(colorBorder),
 					s.Padding(12, 16),
 					s.Gap(12),
 				).Children(func() {
@@ -295,7 +296,7 @@ func (a *App) renderRecordsPage() {
 
 						ui.Box().Style(
 							s.Width(s.Fill),
-							s.Columns(s.Tracks(s.Fixed(60), s.Fr(3), s.Fixed(82), s.Fr(2), s.Fixed(158))),
+							s.Columns(s.Tracks(s.Fixed(52), s.Fr(3), s.Fixed(76), s.Fr(2), s.Fixed(152))),
 							s.Align(s.Center),
 							s.Padding(12, 16),
 							s.Gap(12),
@@ -390,7 +391,6 @@ func (a *App) renderRecordsPage() {
 				s.Grow(1),
 				s.MinHeight(0),
 				s.Overflow(s.Scroll),
-				s.Padding(0, 14, 0, 0),
 				s.Gap(14),
 			).Children(func() {
 				ui.Dynamic(func() {

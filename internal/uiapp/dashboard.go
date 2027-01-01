@@ -80,8 +80,9 @@ func (a *App) renderDashboardPage() {
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.MaxWidth(1060),
-		s.Padding(20, 24, 24, 24),
+		s.MaxWidth(1180),
+		s.Shrink(0),
+		a.pagePadding(c),
 		s.Gap(16),
 	).Children(func() {
 		// 页头
@@ -144,13 +145,13 @@ func (a *App) renderDashboardPage() {
 			})
 		})
 
-		// 四项指标卡（克制统一主文字大数字 + 右上角低饱和矢量图标徽章 + 弹簧微浮交互）
+		// 四项指标卡（按实际内容区宽度自适应 4 / 2 / 1 列）
 		statCols := func() s.TrackList {
-			w := c.Size().Get().Width
+			cw := a.contentWidth(c)
 			switch {
-			case w >= 1020:
+			case cw >= 820:
 				return s.Repeat(4, s.Fr(1))
-			case w >= 600:
+			case cw >= 520:
 				return s.Repeat(2, s.Fr(1))
 			default:
 				return s.Repeat(1, s.Fr(1))
@@ -327,6 +328,7 @@ func (a *App) renderDashboardPage() {
 					ui.Divider()
 					ui.Box().Style(
 						s.Width(s.Fill),
+						s.MinWidth(0),
 						s.Background(colorCodeBg),
 						s.BorderWidth(1),
 						s.BorderColor(colorBorder),
@@ -356,22 +358,29 @@ func (a *App) renderDashboardPage() {
 				ui.Text("最近 7 天内的接口请求和处理量趋势").Style(styleHintText)
 			})
 
+			chartHeight := func() s.Length {
+				if c.Size().Get().Height >= 860 {
+					return 270
+				}
+				return 215
+			}
+
 			ui.Dynamic(func() {
 				if loading.Get() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(210), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(chartHeight), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 						ui.Text("加载图表数据中...").Style(styleHintText)
 					})
 					return
 				}
 				if loadErr.Get() != "" {
-					ui.Box().Style(s.Width(s.Fill), s.Height(210), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(chartHeight), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 						ui.Text("图表数据加载失败").Style(s.TextColor(s.Palette.Danger))
 					})
 					return
 				}
 				counts := dashboard.Get().DailyCounts
 				if len(counts) == 0 {
-					ui.Column().Style(s.Width(s.Fill), s.Height(210), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Height(chartHeight), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
 						ui.Box().Style(
 							s.Width(44),
 							s.Height(44),
@@ -387,7 +396,7 @@ func (a *App) renderDashboardPage() {
 					})
 					return
 				}
-				renderDailyTrendChart(counts)
+				renderDailyTrendChart(counts, chartHeight)
 			})
 		})
 	})
@@ -421,7 +430,7 @@ func metricCard(title string, icon *ui.SVG, iconBg, iconFg s.Color, value func()
 	})
 }
 
-func renderDailyTrendChart(counts []DailyCount) {
+func renderDailyTrendChart(counts []DailyCount, chartHeight func() s.Length) {
 	labels := make([]string, len(counts))
 	values := make([]float64, len(counts))
 	maxVal := 0.0
@@ -474,5 +483,5 @@ func renderDailyTrendChart(counts []DailyCount) {
 				ui.Animate(trSnappy),
 			).Tooltip(fmt.Sprintf("%s：%d 次", item.Date, item.Count))
 		}
-	}).Label("最近 7 天调用趋势").Style(s.Width(s.Fill), s.Height(215))
+	}).Label("最近 7 天调用趋势").Style(s.Width(s.Fill), s.Height(chartHeight))
 }

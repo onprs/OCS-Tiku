@@ -437,6 +437,53 @@ func TestDashboardRecordsAndSettingsFlow(t *testing.T) {
 	}
 }
 
+func TestWebResponsiveCenteringAndBreakpoints(t *testing.T) {
+	env := newMockEnv(t)
+	application := uiapp.New(uiapp.Options{
+		Client:         uiapp.NewHTTPClient(env.server.URL),
+		InitialPath:    "/",
+		DisablePolling: true,
+	})
+	tester := ui.NewTester(application.View(), 1920, 950)
+	defer tester.Close()
+
+	waitForText(t, tester, "累计 456 tokens")
+	tester.Advance(400 * time.Millisecond)
+	tester.Frame()
+
+	// 1. 1920px 宽屏下，右侧主区域（1920-226=1694px）内的 MaxWidth(1180) 内容应水平居中，
+	// 而不是贴左留下右侧大片空白：右边缘“刷新”按钮的右侧留白应明显大于默认 28px，与左侧对称。
+	refreshBtn, ok := tester.AccessByRole(ui.RoleButton, "刷新")
+	if !ok {
+		t.Fatal("未找到刷新按钮")
+	}
+	rightGap := 1920 - (refreshBtn.Bounds.X + refreshBtn.Bounds.W)
+	if rightGap < 200 || rightGap > 360 {
+		t.Fatalf("1920px 宽屏下内容区未在右侧主画布水平居中: 刷新按钮 bounds=%+v, rightGap=%.1f", refreshBtn.Bounds, rightGap)
+	}
+
+	// 2. 分屏 900x720（含 226px 侧边栏，实际内容区 674px < 720px）下，题库记录应自动切换卡片视图避免表格挤压。
+	if err := tester.Click("题库记录"); err != nil {
+		t.Fatalf("切换题库记录失败: %v", err)
+	}
+	waitForText(t, tester, "TCP 是面向连接的协议")
+	tester.Resize(900, 720)
+	tester.Advance(100 * time.Millisecond)
+	waitForText(t, tester, "#2")
+
+	// 3. 切回 1280x800（内容区 1054px >= 720px）后恢复表格视图。
+	tester.Resize(1280, 800)
+	tester.Advance(100 * time.Millisecond)
+	waitForText(t, tester, "请求时间")
+
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Errorf("存在未追踪的信号读取: %v", u)
+	}
+	if o := tester.OwnedWrites(); len(o) > 0 {
+		t.Errorf("存在非法的信号写入: %v", o)
+	}
+}
+
 func saveSnapshot(t *testing.T, dir, name string, tester *ui.Tester) {
 	t.Helper()
 	// 推进足够时长让 140ms 淡入及弹簧动画落定后再截屏

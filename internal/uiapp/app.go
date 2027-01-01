@@ -96,6 +96,45 @@ var navItems = []navItem{
 	{title: "系统设置", path: "/settings", icon: iconSettings},
 }
 
+const (
+	sidebarWidth      float32 = 226
+	compactBreakpoint float32 = 820
+)
+
+func (a *App) contentWidth(c *ui.Context) float32 {
+	w := c.Size().Get().Width
+	if w >= compactBreakpoint {
+		return w - sidebarWidth
+	}
+	return w
+}
+
+func (a *App) pagePadding(c *ui.Context) s.Attr {
+	return s.Of(
+		s.PaddingTop(func() float32 {
+			if c.Size().Get().Width < compactBreakpoint {
+				return 16
+			}
+			if c.TitleBar().Get().Height > 0 {
+				return 16
+			}
+			return 28
+		}),
+		s.PaddingBottom(func() float32 {
+			if c.Size().Get().Width < compactBreakpoint {
+				return 24
+			}
+			return 32
+		}),
+		s.PaddingX(func() float32 {
+			if c.Size().Get().Width < compactBreakpoint {
+				return 16
+			}
+			return 28
+		}),
+	)
+}
+
 // View 返回可直接挂载到 mygo.WindowOptions.Content 或 ui.NewTester 的根视图函数。
 func (a *App) View() func() {
 	return func() {
@@ -124,16 +163,17 @@ func (a *App) View() func() {
 		applyTheme := func() {
 			switch a.themeMode.Peek() {
 			case 1:
-				ctx.SetTheme(ui.LightTheme())
+				ctx.SetTheme(appLightTheme())
 			case 2:
-				ctx.SetTheme(ui.DarkTheme())
+				ctx.SetTheme(appDarkTheme())
 			default:
-				ctx.SetTheme(nil)
+				ctx.SetThemes(appLightTheme(), appDarkTheme())
 			}
 		}
+		applyTheme()
 
 		compact := ui.NewMemo(func() bool {
-			return ctx.Size().Get().Width < 820
+			return ctx.Size().Get().Width < compactBreakpoint
 		})
 		if a.onTitle != nil {
 			ui.Effect(func() {
@@ -180,26 +220,25 @@ func (a *App) View() func() {
 							a.renderWindowTitleStrip(ctx)
 						})
 
-						ui.Box().Style(
-							s.Width(s.Fill),
-							s.Grow(1),
-							s.MinHeight(0),
-							s.Overflow(s.Scroll),
-						).Children(func() {
-							a.router.View(func(r *ui.Route) {
-								switch {
-								case r.Match("/records"):
-									r.Title("题库记录 - OCS 题库")
-									a.renderRecordsPage()
-								case r.Match("/settings"):
-									r.Title("系统设置 - OCS 题库")
-									a.renderSettingsPage()
-								default:
-									r.Title("数据看板 - OCS 题库")
-									a.renderDashboardPage()
-								}
-							}).Style(s.Width(s.Fill))
-						})
+						a.router.View(func(r *ui.Route) {
+							// 每个页面拥有独立垂直滚动容器与水平居中画布，避免宽屏内容偏左及切页串用滚动偏移
+							r.Page().Style(
+								s.Width(s.Fill),
+								s.Overflow(s.Scroll),
+								s.Align(s.Center),
+							)
+							switch {
+							case r.Match("/records"):
+								r.Title("题库记录 - OCS 题库")
+								a.renderRecordsPage()
+							case r.Match("/settings"):
+								r.Title("系统设置 - OCS 题库")
+								a.renderSettingsPage()
+							default:
+								r.Title("数据看板 - OCS 题库")
+								a.renderDashboardPage()
+							}
+						}).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
 					})
 				})
 
@@ -363,7 +402,7 @@ func (a *App) renderNavButton(item navItem, fullWidth bool) {
 
 func (a *App) renderSidebar(ctx *ui.Context, applyTheme func()) {
 	ui.Column().Style(
-		s.Width(226),
+		s.Width(sidebarWidth),
 		s.Shrink(0),
 		s.Height(s.Fill),
 		s.Background(colorSidebar),

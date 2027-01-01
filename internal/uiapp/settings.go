@@ -51,8 +51,9 @@ func (a *App) renderSettingsPage() {
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.MaxWidth(960),
-		s.Padding(20, 24, 24, 24),
+		s.MaxWidth(1000),
+		s.Shrink(0),
+		a.pagePadding(c),
 		s.Gap(16),
 	).Children(func() {
 		ui.Column().Style(s.Gap(4)).Children(func() {
@@ -256,7 +257,7 @@ func (a *App) renderServicesTab(c *ui.Context, settingsSig *ui.Signal[*SettingsD
 			protoLabels = append(protoLabels, p.Label)
 		}
 		formCols := func() s.TrackList {
-			if c.Size().Get().Width >= 700 {
+			if a.contentWidth(c) >= 620 {
 				return s.Repeat(2, s.Fr(1))
 			}
 			return s.Repeat(1, s.Fr(1))
@@ -744,7 +745,13 @@ func (a *App) renderModelCard(c *ui.Context, kind, title, description string, op
 				return fmt.Sprintf("来源：%s · 图片 %s · 工具调用 %s%s", shown.Entry, visionStr, toolStr, ctxStr)
 			}).Style(styleHintText)
 
-			ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(12)).Children(func() {
+			capCols := func() s.TrackList {
+				if a.contentWidth(c) >= 460 {
+					return s.Repeat(2, s.Fr(1))
+				}
+				return s.Repeat(1, s.Fr(1))
+			}
+			ui.Box().Style(s.Width(s.Fill), s.Columns(capCols), s.Gap(12)).Children(func() {
 				fieldBlock("图片能力", "", func() {
 					ui.Select(visionLabel, capOptions).Label(title + "图片能力").OnChange(clearPreview).Style(s.Width(s.Fill))
 				})

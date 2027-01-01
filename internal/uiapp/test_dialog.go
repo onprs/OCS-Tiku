@@ -140,7 +140,7 @@ func (a *App) renderTestQuestionDialog(c *ui.Context) {
 
 		ui.Divider()
 
-		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Scroll), s.Padding(0, 10, 0, 0), s.Gap(12)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Scroll), s.Gap(12)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Text("快速填入：").Style(styleHintText)
 				for _, item := range sampleQuestions {

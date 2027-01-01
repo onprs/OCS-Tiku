@@ -7,6 +7,20 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// appLightTheme 与 appDarkTheme 基于 MyGo 默认中性主题，清除 InactiveAccent，
+// 避免浏览器首屏未点击画布或窗口失焦时主按钮、品牌图标与折线图整体变灰。
+func appLightTheme() *ui.Theme {
+	t := ui.LightTheme()
+	t.InactiveAccent = s.Color{}
+	return t
+}
+
+func appDarkTheme() *ui.Theme {
+	t := ui.DarkTheme()
+	t.InactiveAccent = s.Color{}
+	return t
+}
+
 // 严格对齐 MyGo 原生中性灰（Zinc）色温体系，避免与系统窗口及原生控件产生冷暖色温割裂。
 var (
 	colorSidebar     = s.LightDark(s.Hex("#f4f4f5"), s.Hex("#141417"))
