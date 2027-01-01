@@ -35,6 +35,13 @@ type App struct {
 	refreshInfoFn  func()
 }
 
+type navIndicatorMatch struct{}
+
+var navIndicatorTr = &ui.Transition{
+	Animation: ui.Snappy,
+	Match:     navIndicatorMatch{},
+}
+
 // New 创建 OCS 题库管理界面实例。
 func New(opts Options) *App {
 	initial := opts.InitialPath
@@ -47,7 +54,9 @@ func New(opts Options) *App {
 	}
 	router := ui.NewRouter(initial)
 	router.HistoryMode = opts.HistoryMode
-	router.Transition = ui.PageNone
+	router.Transition = ui.PageFade
+	pageAnim := ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
+	router.Animation = &pageAnim
 	return &App{
 		client:          opts.Client,
 		router:          router,
@@ -78,12 +87,13 @@ func (a *App) triggerRefreshInfo() {
 type navItem struct {
 	title string
 	path  string
+	icon  *ui.SVG
 }
 
 var navItems = []navItem{
-	{title: "数据看板", path: "/"},
-	{title: "题库记录", path: "/records"},
-	{title: "系统设置", path: "/settings"},
+	{title: "数据看板", path: "/", icon: iconDashboard},
+	{title: "题库记录", path: "/records", icon: iconRecords},
+	{title: "系统设置", path: "/settings", icon: iconSettings},
 }
 
 // View 返回可直接挂载到 mygo.WindowOptions.Content 或 ui.NewTester 的根视图函数。
@@ -137,49 +147,98 @@ func (a *App) View() func() {
 			s.Width(s.Fill),
 			s.Height(s.Fill),
 			s.Background(colorCanvas),
-		).Children(func() {
-			// 窄屏顶部导航栏
-			ui.Show(compact, func() {
-				a.renderTopNav(applyTheme)
-			})
-
-			ui.Row().Style(
-				s.Width(s.Fill),
-				s.Grow(1),
-				s.MinHeight(0),
-			).Children(func() {
-				// 宽屏左侧导航栏
-				ui.Show(func() bool { return !compact.Get() }, func() {
-					a.renderSidebar(applyTheme)
+		).
+			OnShortcut(ui.Cmd, ui.Key1, func() { a.Navigate("/") }).
+			OnShortcut(ui.Cmd, ui.Key2, func() { a.Navigate("/records") }).
+			OnShortcut(ui.Cmd, ui.Key3, func() { a.Navigate("/settings") }).
+			Children(func() {
+				// 窄屏顶部一体化导航栏
+				ui.Show(compact, func() {
+					a.renderTopNav(ctx, applyTheme)
 				})
 
-				// 主内容区
-				ui.Box().Style(
+				ui.Row().Style(
+					s.Width(s.Fill),
 					s.Grow(1),
-					s.MinWidth(0),
-					s.Height(s.Fill),
-					s.Overflow(s.Scroll),
+					s.MinHeight(0),
 				).Children(func() {
-					a.router.View(func(r *ui.Route) {
-						switch {
-						case r.Match("/records"):
-							r.Title("题库记录 - OCS 题库")
-							a.renderRecordsPage()
-						case r.Match("/settings"):
-							r.Title("系统设置 - OCS 题库")
-							a.renderSettingsPage()
-						default:
-							r.Title("数据看板 - OCS 题库")
-							a.renderDashboardPage()
-						}
-					}).Style(s.Width(s.Fill))
-				})
-			})
+					// 宽屏左侧原生导航栏（顶天立地与标题栏融为一体）
+					ui.Show(func() bool { return !compact.Get() }, func() {
+						a.renderSidebar(ctx, applyTheme)
+					})
 
-			// 全局模拟测试答题弹窗
-			a.renderTestQuestionDialog(ctx)
-		})
+					// 右侧主区域：顶部一体化融合拖拽标题条 + 可滚动页面内容
+					ui.Column().Style(
+						s.Grow(1),
+						s.MinWidth(0),
+						s.Height(s.Fill),
+					).Children(func() {
+						// 宽屏且桌面隐藏标题栏时，在顶部保留与系统控制按钮对齐的融合拖拽区
+						ui.Show(func() bool {
+							return !compact.Get() && ctx.TitleBar().Get().Height > 0
+						}, func() {
+							a.renderWindowTitleStrip(ctx)
+						})
+
+						ui.Box().Style(
+							s.Width(s.Fill),
+							s.Grow(1),
+							s.MinHeight(0),
+							s.Overflow(s.Scroll),
+						).Children(func() {
+							a.router.View(func(r *ui.Route) {
+								switch {
+								case r.Match("/records"):
+									r.Title("题库记录 - OCS 题库")
+									a.renderRecordsPage()
+								case r.Match("/settings"):
+									r.Title("系统设置 - OCS 题库")
+									a.renderSettingsPage()
+								default:
+									r.Title("数据看板 - OCS 题库")
+									a.renderDashboardPage()
+								}
+							}).Style(s.Width(s.Fill))
+						})
+					})
+				})
+
+				// 全局模拟测试答题弹窗
+				a.renderTestQuestionDialog(ctx)
+			})
 	}
+}
+
+func (a *App) renderWindowTitleStrip(ctx *ui.Context) {
+	ui.Row().Style(
+		s.Width(s.Fill),
+		s.Height(func() s.Length {
+			h := ctx.TitleBar().Get().Height
+			if h < 36 {
+				h = 36
+			}
+			return s.Length(h)
+		}),
+		s.PaddingLeft(24),
+		s.PaddingRight(func() float32 {
+			r := ctx.TitleBar().Get().Right
+			if r < 16 {
+				return 16
+			}
+			return r + 8
+		}),
+		s.Align(s.Center),
+		s.Justify(s.End),
+		s.Background(colorCanvas),
+	).DragWindow().Children(func() {
+		ui.Text(func() string {
+			addr := a.info.Get().Address
+			if addr == "" {
+				return ""
+			}
+			return "http://" + addr
+		}).Style(styleMono, s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+	})
 }
 
 func (a *App) renderNavButton(item navItem, fullWidth bool) {
@@ -202,28 +261,45 @@ func (a *App) renderNavButton(item navItem, fullWidth bool) {
 	}
 
 	if !fullWidth {
-		ui.Button(item.title).Style(
+		ui.Row().Style(
+			s.Align(s.Center),
+			s.Gap(5),
 			s.Padding(6, 10),
-			s.Radius(6),
-			s.FontSize(13),
+			s.Radius(7),
+			s.Cursor(s.CursorPointer),
 			s.Background(navBg),
-			s.TextColor(func() s.Color {
-				if isActive() {
-					return colorAccentText
-				}
-				return s.Palette.Text
-			}),
-			s.FontWeight(func() s.Weight {
-				if isActive() {
-					return s.Semibold
-				}
-				return s.Regular
-			}),
-			s.BorderWidth(0),
-		).OnHover(func(in bool) {
+			s.Pressed(s.Scale(0.97)),
+			ui.Animate(trHover),
+		).Role(ui.RoleButton).Label(item.title).OnHover(func(in bool) {
 			hovered.Set(in)
 		}).OnClick(func() {
 			a.Navigate(item.path)
+		}).Children(func() {
+			ui.Icon(item.icon).Style(
+				s.Width(14),
+				s.Height(14),
+				s.TextColor(func() s.Color {
+					if isActive() {
+						return colorAccentText
+					}
+					return s.Palette.TextMuted
+				}),
+			)
+			ui.Text(item.title).Style(
+				s.FontSize(13),
+				s.TextColor(func() s.Color {
+					if isActive() {
+						return colorAccentText
+					}
+					return s.Palette.Text
+				}),
+				s.FontWeight(func() s.Weight {
+					if isActive() {
+						return s.Semibold
+					}
+					return s.Regular
+				}),
+			)
 		})
 		return
 	}
@@ -231,26 +307,40 @@ func (a *App) renderNavButton(item navItem, fullWidth bool) {
 	ui.Row().Style(
 		s.Width(s.Fill),
 		s.Align(s.Center),
-		s.Gap(8),
-		s.Padding(9, 12),
+		s.Gap(10),
+		s.Padding(9, 10),
 		s.Radius(8),
 		s.Cursor(s.CursorPointer),
 		s.Background(navBg),
+		s.Pressed(s.Scale(0.985)),
+		ui.Animate(trHover),
 	).Role(ui.RoleButton).Label(item.title).OnHover(func(in bool) {
 		hovered.Set(in)
 	}).OnClick(func() {
 		a.Navigate(item.path)
 	}).Children(func() {
-		ui.Box().Style(
-			s.Width(3),
+		// 共享元素弹簧滑动指示条
+		ui.Box().Style(s.Width(3), s.Height(16), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Show(isActive, func() {
+				ui.Box().Style(
+					s.Width(3),
+					s.Height(16),
+					s.Radius(2),
+					s.Background(s.Palette.Accent),
+					ui.Animate(navIndicatorTr),
+				)
+			})
+		})
+		ui.Icon(item.icon).Style(
+			s.Width(16),
 			s.Height(16),
-			s.Radius(2),
-			s.Background(func() s.Color {
+			s.TextColor(func() s.Color {
 				if isActive() {
-					return s.Palette.Accent
+					return colorAccentText
 				}
-				return s.Transparent
+				return s.Palette.TextMuted
 			}),
+			ui.Animate(trHover),
 		)
 		ui.Text(item.title).Style(
 			s.FontSize(14),
@@ -266,59 +356,85 @@ func (a *App) renderNavButton(item navItem, fullWidth bool) {
 				}
 				return s.Regular
 			}),
+			ui.Animate(trHover),
 		)
 	})
 }
 
-func (a *App) renderSidebar(applyTheme func()) {
+func (a *App) renderSidebar(ctx *ui.Context, applyTheme func()) {
 	ui.Column().Style(
-		s.Width(224),
+		s.Width(226),
 		s.Shrink(0),
 		s.Height(s.Fill),
-		s.Background(colorCard),
+		s.Background(colorSidebar),
 		s.BorderWidth(0, 1, 0, 0),
-		s.BorderColor(s.Palette.Border),
-		s.Padding(20, 12),
-		s.Gap(16),
+		s.BorderColor(colorBorder),
+		s.Padding(0, 12, 16, 12),
+		s.Gap(12),
 	).Children(func() {
-		ui.Column().Style(s.Padding(0, 8), s.Gap(2)).Children(func() {
-			ui.Text("OCS 题库").Style(s.FontSize(18), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent))
-			ui.Text("大模型题库服务").Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+		// 顶部品牌区兼作窗口拖拽句柄，自动为 macOS 交通灯留白
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.PaddingTop(func() float32 {
+				tb := ctx.TitleBar().Get()
+				if tb.Left > 0 && tb.Height > 0 {
+					return tb.Height + 6
+				}
+				if tb.Height > 0 {
+					return 16
+				}
+				return 18
+			}),
+			s.PaddingBottom(6),
+			s.PaddingX(6),
+		).DragWindow().Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+				ui.Box().Style(
+					s.Width(30),
+					s.Height(30),
+					s.Radius(8),
+					s.Background(s.Palette.Accent),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+				).Children(func() {
+					ui.Icon(iconBrand).Style(s.Width(17), s.Height(17), s.TextColor(s.Palette.AccentText))
+				})
+				ui.Column().Style(s.Gap(1)).Children(func() {
+					ui.Text("OCS 题库").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+					ui.Text("大模型题库服务").Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+				})
+			})
 		})
 
 		ui.Divider()
 
-		ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Children(func() {
+		ui.Column().Style(s.Gap(3), s.Width(s.Fill)).Children(func() {
 			for _, item := range navItems {
 				a.renderNavButton(item, true)
 			}
 		})
 
-		// 弹性空白把底部状态栏推至底部
-		ui.Box().Style(s.Grow(1))
+		// 弹性留白兼支持拖拽窗口
+		ui.Box().Style(s.Grow(1), s.Width(s.Fill)).DragWindow()
 
 		// 底部运行状态与主题切换
 		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			ui.Column().Style(
 				s.Width(s.Fill),
-				s.Background(colorSubtle),
+				s.Background(colorCard),
 				s.BorderWidth(1),
-				s.BorderColor(s.Palette.Border),
+				s.BorderColor(colorBorder),
 				s.Radius(10),
 				s.Padding(10, 12),
-				s.Gap(6),
+				s.Gap(5),
 			).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(s.Palette.Success))
-						ui.Text("服务运行中").Style(s.FontSize(12), s.FontWeight(s.Semibold))
+						ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(s.Palette.Success))
+						ui.Text("服务运行中").Style(s.FontSize(12), s.FontWeight(s.Medium))
 					})
 					ui.Text(func() string {
-						v := a.info.Get().Version
-						if v == "" {
-							return ""
-						}
-						return v
+						return a.info.Get().Version
 					}).Style(styleMono, s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				})
 				ui.Text(func() string {
@@ -344,19 +460,39 @@ func (a *App) renderSidebar(applyTheme func()) {
 	})
 }
 
-func (a *App) renderTopNav(applyTheme func()) {
+func (a *App) renderTopNav(ctx *ui.Context, applyTheme func()) {
 	ui.Row().Style(
 		s.Width(s.Fill),
-		s.Background(colorCard),
+		s.Background(colorSidebar),
 		s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(s.Palette.Border),
-		s.Padding(10, 14),
+		s.BorderColor(colorBorder),
+		s.PaddingTop(func() float32 {
+			tb := ctx.TitleBar().Get()
+			if tb.Height > 0 {
+				return tb.Height + 6
+			}
+			return 10
+		}),
+		s.PaddingBottom(10),
+		s.PaddingX(14),
 		s.Gap(8),
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 		s.Wrap(true),
-	).Children(func() {
-		ui.Text("OCS 题库").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent))
+	).DragWindow().Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Box().Style(
+				s.Width(24),
+				s.Height(24),
+				s.Radius(6),
+				s.Background(s.Palette.Accent),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+			).Children(func() {
+				ui.Icon(iconBrand).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.AccentText))
+			})
+			ui.Text("OCS 题库").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
+		})
 		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			for _, item := range navItems {
 				a.renderNavButton(item, false)

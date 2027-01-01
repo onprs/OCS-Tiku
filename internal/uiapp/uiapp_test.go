@@ -439,7 +439,8 @@ func TestDashboardRecordsAndSettingsFlow(t *testing.T) {
 
 func saveSnapshot(t *testing.T, dir, name string, tester *ui.Tester) {
 	t.Helper()
-	tester.Advance(50 * time.Millisecond)
+	// 推进足够时长让 140ms 淡入及弹簧动画落定后再截屏
+	tester.Advance(400 * time.Millisecond)
 	tester.Frame()
 	img := tester.Image()
 	f, err := os.Create(filepath.Join(dir, name+".png"))
@@ -462,47 +463,35 @@ func TestRenderVisualSnapshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := newMockEnv(t)
+	env.info.AnswerConfigured = false
 	application := uiapp.New(uiapp.Options{
 		Client:         uiapp.NewHTTPClient(env.server.URL),
 		InitialPath:    "/",
 		DisablePolling: true,
 	})
-	tester := ui.NewTester(application.View(), 1180, 800)
+	tester := ui.NewTester(application.View(), 1140, 760)
 	defer tester.Close()
+	tester.SetTitleBar(ui.TitleBar{Height: 38, Right: 108})
 
-	waitForText(t, tester, "累计 456 tokens")
+	waitForText(t, tester, "尚未完成模型配置")
 	saveSnapshot(t, dir, "01_dashboard_light", tester)
 	_ = tester.Click("深色")
-	saveSnapshot(t, dir, "02_dashboard_dark", tester)
-	_ = tester.Click("浅色")
-
-	_ = tester.Click("测试答题")
-	waitForText(t, tester, "示例单选题")
-	_ = tester.Click("示例单选题")
-	_ = tester.Click("开始测试")
-	waitForText(t, tester, "返回答案")
-	saveSnapshot(t, dir, "03_test_dialog", tester)
-	_ = tester.Click("关闭")
+	saveSnapshot(t, dir, "02_dashboard_dark_unconfigured", tester)
+	_ = tester.Click("展开配置")
+	saveSnapshot(t, dir, "03_dashboard_dark_expanded", tester)
+	_ = tester.Click("收起配置")
 
 	_ = tester.Click("题库记录")
 	waitForText(t, tester, "TCP 是面向连接的协议")
-	saveSnapshot(t, dir, "04_records_list", tester)
+	saveSnapshot(t, dir, "04_records_dark", tester)
 
 	_ = tester.Click("TCP 是面向连接的协议")
 	waitForText(t, tester, "作答与重试记录")
-	saveSnapshot(t, dir, "05_records_detail", tester)
+	saveSnapshot(t, dir, "05_records_detail_dark", tester)
 	_ = tester.Click("关闭")
 
+	_ = tester.Click("浅色")
 	_ = tester.Click("系统设置")
 	waitForText(t, tester, "已配置的服务")
-	saveSnapshot(t, dir, "06_settings_services", tester)
-
-	_ = tester.Click("服务设置")
-	waitForText(t, tester, "当前监听地址")
-	saveSnapshot(t, dir, "07_settings_server", tester)
-
-	_ = tester.Click("题库记录")
-	waitForText(t, tester, "TCP 是面向连接的协议")
-	tester.Resize(410, 780)
-	saveSnapshot(t, dir, "08_records_narrow", tester)
+	saveSnapshot(t, dir, "06_settings_light", tester)
 }

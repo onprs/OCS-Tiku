@@ -156,86 +156,62 @@ func main() {
 
 		hideOnStart := *background || mygo.App.WasOpenedAtLogin()
 		mainWin = mygo.NewWindow(mygo.WindowOptions{
-			Title:     "OCS 题库",
-			Width:     1180,
-			Height:    800,
-			MinWidth:  420,
-			MinHeight: 520,
-			Hidden:    hideOnStart,
-			StateKey:  "main",
-			Content:   ui.View(application.View()),
+			Title:         "OCS 题库",
+			Width:         1140,
+			Height:        760,
+			MinWidth:      420,
+			MinHeight:     540,
+			TitleBarStyle: mygo.TitleBarHiddenInset,
+			Hidden:        hideOnStart,
+			StateKey:      "main",
+			Content:       ui.View(application.View()),
 		})
 
-		appMenu := mygo.NewMenu([]*mygo.MenuItem{
-			{Role: mygo.RoleAppMenu},
-			{
-				Label: "文件",
-				Submenu: []*mygo.MenuItem{
-					{
-						Label:       "复制 OCS 题库配置",
-						Accelerator: "CmdOrCtrl+Shift+C",
-						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-							mygo.Clipboard.WriteText(rt.OCSConfigJSON())
+		// 仅在 macOS 注册顶部全局系统菜单栏，避免 Linux/Windows 窗口内部出现多余的传统菜单条。
+		if runtime.GOOS == "darwin" {
+			appMenu := mygo.NewMenu([]*mygo.MenuItem{
+				{Role: mygo.RoleAppMenu},
+				{
+					Label: "文件",
+					Submenu: []*mygo.MenuItem{
+						{
+							Label:       "复制 OCS 题库配置",
+							Accelerator: "CmdOrCtrl+Shift+C",
+							Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+								mygo.Clipboard.WriteText(rt.OCSConfigJSON())
+							},
 						},
-					},
-					{
-						Label: "在浏览器中打开",
-						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-							_ = mygo.Shell.OpenExternal(rt.BaseURL())
+						{
+							Label: "在浏览器中打开",
+							Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+								_ = mygo.Shell.OpenExternal(rt.BaseURL())
+							},
 						},
-					},
-					{
-						Label: "打开数据目录",
-						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-							_ = mygo.Shell.OpenPath(rt.DataDir())
+						{
+							Label: "打开数据目录",
+							Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+								_ = mygo.Shell.OpenPath(rt.DataDir())
+							},
 						},
-					},
-					mygo.Separator(),
-					{
-						Label:       "隐藏到托盘",
-						Accelerator: "CmdOrCtrl+W",
-						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-							if mainWin != nil {
-								mainWin.Hide()
-							}
-						},
-					},
-					{
-						Label:       "退出 OCS 题库",
-						Accelerator: "CmdOrCtrl+Q",
-						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-							quitting.Store(true)
-							mygo.App.Quit()
-						},
+						mygo.Separator(),
+						{Role: mygo.RoleClose},
 					},
 				},
-			},
-			{Role: mygo.RoleEditMenu},
-			{
-				Label: "视图",
-				Submenu: []*mygo.MenuItem{
-					{
-						Label:       "数据看板",
-						Accelerator: "CmdOrCtrl+1",
-						Click:       func(_ *mygo.MenuItem, _ *mygo.Window) { navigateTo("/") },
+				{Role: mygo.RoleEditMenu},
+				{
+					Label: "视图",
+					Submenu: []*mygo.MenuItem{
+						{Label: "数据看板", Accelerator: "CmdOrCtrl+1", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { navigateTo("/") }},
+						{Label: "题库记录", Accelerator: "CmdOrCtrl+2", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { navigateTo("/records") }},
+						{Label: "系统设置", Accelerator: "CmdOrCtrl+3", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { navigateTo("/settings") }},
+						mygo.Separator(),
+						{Role: mygo.RoleToggleFullScreen},
 					},
-					{
-						Label:       "题库记录",
-						Accelerator: "CmdOrCtrl+2",
-						Click:       func(_ *mygo.MenuItem, _ *mygo.Window) { navigateTo("/records") },
-					},
-					{
-						Label:       "系统设置",
-						Accelerator: "CmdOrCtrl+3",
-						Click:       func(_ *mygo.MenuItem, _ *mygo.Window) { navigateTo("/settings") },
-					},
-					mygo.Separator(),
-					{Role: mygo.RoleToggleFullScreen},
 				},
-			},
-			{Role: mygo.RoleWindowMenu},
-		})
-		mygo.App.SetMenu(appMenu)
+				{Role: mygo.RoleWindowMenu},
+			})
+			mygo.App.SetMenu(appMenu)
+		}
 
 		autoStartItem := &mygo.MenuItem{
 			ID:      "open-at-login",
@@ -295,7 +271,6 @@ func main() {
 		})
 		if err != nil {
 			log.Printf("系统托盘初始化失败: %v", err)
-			// 无法创建托盘时，关闭主窗口直接退出，避免后台失去入口。
 			mainWin.OnClose(func(_ *mygo.CloseEvent) {
 				quitting.Store(true)
 				mygo.App.Quit()

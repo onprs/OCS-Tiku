@@ -52,8 +52,8 @@ func (a *App) renderSettingsPage() {
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.MaxWidth(960),
-		s.Padding(24),
-		s.Gap(18),
+		s.Padding(20, 24, 24, 24),
+		s.Gap(16),
 	).Children(func() {
 		ui.Column().Style(s.Gap(4)).Children(func() {
 			ui.Text("系统设置").Style(stylePageTitle)
@@ -261,7 +261,14 @@ func (a *App) renderServicesTab(c *ui.Context, settingsSig *ui.Signal[*SettingsD
 			}
 			return s.Repeat(1, s.Fr(1))
 		}
-		ui.Column().Style(styleSectionCard, s.Width(s.Fill), s.Gap(10)).Children(func() {
+		ui.Column().Style(
+			styleSectionCard,
+			s.Width(s.Fill),
+			s.Gap(10),
+			ui.Animate(trPanel),
+			s.Enter(s.Opacity(0), s.Y(-6)),
+			s.Exit(s.Opacity(0), s.Y(-4)),
+		).Children(func() {
 			ui.Box().Style(s.Width(s.Fill), s.Columns(formCols), s.Gap(12)).Children(func() {
 				if askID {
 					fieldBlock("服务标识", "", func() {
@@ -335,10 +342,12 @@ func (a *App) renderServicesTab(c *ui.Context, settingsSig *ui.Signal[*SettingsD
 						ui.Column().Style(
 							s.Width(s.Fill),
 							s.BorderWidth(1),
-							s.BorderColor(s.Palette.Border),
+							s.BorderColor(colorBorder),
 							s.Radius(10),
 							s.Padding(14),
 							s.Gap(10),
+							s.Hover(s.BorderColor(colorBorderHover)),
+							ui.Animate(trHover),
 						).Children(func() {
 							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(8)).Children(func() {
 								ui.Column().Style(s.Gap(4), s.Grow(1), s.MinWidth(0)).Children(func() {
@@ -696,7 +705,14 @@ func (a *App) renderModelCard(c *ui.Context, kind, title, description string, op
 		})
 
 		// 能力识别区域
-		ui.Column().Style(styleSectionCard, s.Width(s.Fill), s.Gap(10)).Children(func() {
+		ui.Column().Style(
+			styleSectionCard,
+			s.Width(s.Fill),
+			s.Gap(10),
+			ui.Animate(trPanel),
+			s.Enter(s.Opacity(0), s.Y(-6)),
+			s.Exit(s.Opacity(0), s.Y(-4)),
+		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Text("能力识别").Style(s.FontSize(13), s.FontWeight(s.Semibold))
 				ui.Button("检查能力").Disabled(func() bool {

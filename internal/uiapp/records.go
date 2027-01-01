@@ -161,20 +161,20 @@ func (a *App) renderRecordsPage() {
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.MaxWidth(1140),
-		s.Padding(24),
+		s.MaxWidth(1100),
+		s.Padding(20, 24, 24, 24),
 		s.Gap(16),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(10)).Children(func() {
-			ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.Column().Style(s.Gap(3)).Children(func() {
 				ui.Text("题库运行记录").Style(stylePageTitle)
 				ui.Text("实时查看每一次的大模型解析请求与状态，点击记录查看详情。").Style(stylePageSubtitle)
 			})
 			ui.Row().Style(s.Gap(8)).Children(func() {
-				ui.Button("测试答题").OnClick(func() {
+				iconActionButton(iconPlay, "测试答题", false, func() {
 					a.testDialogOpen.Set(true)
 				})
-				ui.Button("刷新").OnClick(func() {
+				iconActionButton(iconRefresh, "刷新", false, func() {
 					fetchRecords(page.Peek(), searchQuery.Peek(), currentFilter())
 				})
 			})
@@ -272,9 +272,11 @@ func (a *App) renderRecordsPage() {
 								s.Padding(12, 14),
 								s.Gap(8),
 								s.BorderWidth(0, 0, borderBottom, 0),
-								s.BorderColor(s.Palette.Border),
+								s.BorderColor(colorBorder),
 								s.Hover(s.Background(s.Palette.SurfaceHover)),
+								s.Pressed(s.Background(s.Palette.SurfacePressed)),
 								s.Cursor(s.CursorPointer),
+								ui.Animate(trHover),
 							).OnClick(func() {
 								openDetail(record.ID)
 							}).Children(func() {
@@ -298,9 +300,11 @@ func (a *App) renderRecordsPage() {
 							s.Padding(12, 16),
 							s.Gap(12),
 							s.BorderWidth(0, 0, borderBottom, 0),
-							s.BorderColor(s.Palette.Border),
+							s.BorderColor(colorBorder),
 							s.Hover(s.Background(s.Palette.SurfaceHover)),
+							s.Pressed(s.Background(s.Palette.SurfacePressed)),
 							s.Cursor(s.CursorPointer),
+							ui.Animate(trHover),
 						).OnClick(func() {
 							openDetail(record.ID)
 						}).Children(func() {
@@ -350,6 +354,7 @@ func (a *App) renderRecordsPage() {
 		// 题目解析详情弹窗
 		ui.Dialog(detailOpen, func(panel ui.Element) {
 			panel.Style(
+				styleDialogPanel,
 				s.Width(func() s.Length {
 					w := c.Size().Get().Width - 32
 					if w > 660 {
@@ -367,12 +372,6 @@ func (a *App) renderRecordsPage() {
 					}
 					return s.Length(h)
 				}),
-				s.Background(colorCard),
-				s.Radius(14),
-				s.BorderWidth(1),
-				s.BorderColor(s.Palette.Border),
-				s.Padding(20),
-				s.Gap(14),
 			)
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Column().Style(s.Gap(2)).Children(func() {

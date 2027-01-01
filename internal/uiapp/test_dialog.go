@@ -108,6 +108,7 @@ func (a *App) renderTestQuestionDialog(c *ui.Context) {
 
 	ui.Dialog(a.testDialogOpen, func(panel ui.Element) {
 		panel.Style(
+			styleDialogPanel,
 			s.Width(func() s.Length {
 				w := c.Size().Get().Width - 32
 				if w > 600 {
@@ -125,12 +126,6 @@ func (a *App) renderTestQuestionDialog(c *ui.Context) {
 				}
 				return s.Length(h)
 			}),
-			s.Background(colorCard),
-			s.Radius(14),
-			s.BorderWidth(1),
-			s.BorderColor(s.Palette.Border),
-			s.Padding(20),
-			s.Gap(12),
 		)
 
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
