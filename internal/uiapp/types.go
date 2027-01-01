@@ -6,6 +6,27 @@ import (
 	"time"
 )
 
+type AppInfo struct {
+	Version          string `json:"version"`
+	Address          string `json:"address"`
+	Host             string `json:"host"`
+	Port             int    `json:"port"`
+	AnswerModel      string `json:"answer_model"`
+	AnswerConfigured bool   `json:"answer_configured"`
+}
+
+type SearchRequest struct {
+	Title   string `json:"title"`
+	Options string `json:"options"`
+	Type    string `json:"type"`
+}
+
+type SearchResponse struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
+	Error    string `json:"error,omitempty"`
+}
+
 type Stats struct {
 	Total        int    `json:"total"`
 	Today        int    `json:"today"`
@@ -276,16 +297,18 @@ func formatTimestamp(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	layouts := []string{
-		time.RFC3339Nano,
-		time.RFC3339,
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t.Local().Format("2006-01-02 15:04:05")
+		}
+	}
+	for _, layout := range []string{
 		"2006-01-02T15:04:05.000000",
 		"2006-01-02T15:04:05",
 		"2006-01-02 15:04:05",
-	}
-	for _, layout := range layouts {
-		if t, err := time.Parse(layout, raw); err == nil {
-			return t.Local().Format("2006-01-02 15:04:05")
+	} {
+		if t, err := time.ParseInLocation(layout, raw, time.Local); err == nil {
+			return t.Format("2006-01-02 15:04:05")
 		}
 	}
 	return raw

@@ -26,6 +26,7 @@ func (a *App) renderSettingsPage() {
 	selectedTab := ui.NewSignal(0)
 
 	reload := func() {
+		a.triggerRefreshInfo()
 		go func() {
 			data, err := a.client.GetSettings(context.Background())
 			if stopped.Load() {
@@ -56,7 +57,7 @@ func (a *App) renderSettingsPage() {
 	).Children(func() {
 		ui.Column().Style(s.Gap(4)).Children(func() {
 			ui.Text("系统设置").Style(stylePageTitle)
-			ui.Text("管理模型服务、选择答题模型并调整答题行为。").Style(stylePageSubtitle)
+			ui.Text("管理模型服务、选择答题模型并调整答题与监听参数。").Style(stylePageSubtitle)
 		})
 
 		ui.Dynamic(func() {
@@ -69,12 +70,13 @@ func (a *App) renderSettingsPage() {
 				return
 			}
 			ui.Column().Style(s.Width(s.Fill), s.Gap(16)).Children(func() {
-				ui.Tabs(selectedTab, "模型服务", "答题模型", "答题设置")
+				ui.Tabs(selectedTab, "模型服务", "答题模型", "答题设置", "服务设置")
 				ui.TabPanels(
 					selectedTab,
 					func() { a.renderServicesTab(c, settings, reload) },
 					func() { a.renderModelsTab(c, settings, reload) },
 					func() { a.renderAnswerTab(c, settings, reload) },
+					func() { a.renderServerTab(c) },
 				).Style(s.Width(s.Fill))
 			})
 		})
@@ -113,6 +115,10 @@ func (a *App) renderServicesTab(c *ui.Context, settingsSig *ui.Signal[*SettingsD
 	editingID := ui.NewSignal("")
 	creating := ui.NewSignal(false)
 	saving := ui.NewSignal(false)
+
+	confirmDeleteOpen := ui.NewSignal(false)
+	pendingDeleteID := ui.NewSignal("")
+	pendingDeleteName := ui.NewSignal("")
 
 	formID := ui.NewSignal("")
 	formName := ui.NewSignal("")
@@ -213,13 +219,29 @@ func (a *App) renderServicesTab(c *ui.Context, settingsSig *ui.Signal[*SettingsD
 		}()
 	}
 
-	removeService := func(id string) {
+	askDeleteService := func(id, name string) {
+		pendingDeleteID.Set(id)
+		if name == "" {
+			name = id
+		}
+		pendingDeleteName.Set(name)
+		confirmDeleteOpen.Set(true)
+	}
+
+	confirmDelete := func() {
+		id := pendingDeleteID.Peek()
+		if id == "" {
+			return
+		}
 		go func() {
 			err := a.client.DeleteService(context.Background(), id)
 			c.Post(func() {
 				if err != nil {
 					showToast(c, "删除失败", err.Error(), true)
 					return
+				}
+				if editingID.Peek() == id {
+					cancelForm()
 				}
 				showToast(c, "已删除", "服务配置已移除。", false)
 				onSaved()
@@ -324,12 +346,15 @@ func (a *App) renderServicesTab(c *ui.Context, settingsSig *ui.Signal[*SettingsD
 										ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Semibold))
 										pillBadge(protocolLabelOf(data.Protocols, svc.Protocol), colorSubtle, s.Palette.TextMuted)
 										ui.Text(id).Style(styleMono, s.TextColor(s.Palette.TextMuted))
+										if svc.Protocol != "ollama-chat" && strings.TrimSpace(svc.APIKey) == "" {
+											pillBadge("未填密钥", colorWarnSoft, colorWarnText)
+										}
 									})
 									ui.Text(urlText).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 								})
 								ui.Row().Style(s.Gap(8)).Children(func() {
 									ui.Button("编辑").OnClick(func() { startEdit(id, svc) })
-									ui.Button("删除").Style(s.TextColor(s.Palette.Danger)).OnClick(func() { removeService(id) })
+									ui.Button("删除").Style(s.TextColor(s.Palette.Danger)).OnClick(func() { askDeleteService(id, title) })
 								})
 							})
 							ui.Show(func() bool { return editingID.Get() == id }, func() {
@@ -371,12 +396,19 @@ func (a *App) renderServicesTab(c *ui.Context, settingsSig *ui.Signal[*SettingsD
 				renderForm(true, "", true)
 			})
 		})
+
+		// 删除二次确认对话框
+		ui.AlertDialog(
+			confirmDeleteOpen,
+			func() string { return "删除服务「" + pendingDeleteName.Get() + "」？" },
+			"删除后该服务的配置与密钥将被移除，正在被答题模型引用的服务无法删除。",
+			ui.AlertButton{Label: "取消"},
+			ui.AlertButton{Label: "确认删除", Destructive: true, OnClick: confirmDelete},
+		)
 	})
 }
 
-var (
-	capOptions = []string{"自动识别", "支持", "不支持"}
-)
+var capOptions = []string{"自动识别", "支持", "不支持"}
 
 func capToLabel(v string) string {
 	switch v {
@@ -449,6 +481,7 @@ func (a *App) renderModelCard(c *ui.Context, kind, title, description string, op
 		return label
 	}
 
+	serviceID := ui.NewSignal(initial.Service)
 	serviceLabel := ui.NewSignal(serviceLabelFor(data, initial.Service))
 	modelName := ui.NewSignal(initial.Model)
 	visionLabel := ui.NewSignal(capToLabel(initial.Vision))
@@ -468,7 +501,7 @@ func (a *App) renderModelCard(c *ui.Context, kind, title, description string, op
 
 	buildDraft := func() ModelConfig {
 		d := settingsSig.Peek()
-		sid := parseServiceID(d, serviceLabel.Peek())
+		sid := serviceID.Peek()
 		cfg := ModelConfig{
 			Service:  sid,
 			Model:    strings.TrimSpace(modelName.Peek()),
@@ -520,10 +553,18 @@ func (a *App) renderModelCard(c *ui.Context, kind, title, description string, op
 		}()
 	}
 
-	// 初始及服务切换时更新候选模型
+	// 服务重命名或刷新时保持下拉标签同步，并加载候选模型
 	ui.Effect(func() {
 		d := settingsSig.Get()
-		sid := parseServiceID(d, serviceLabel.Get())
+		sid := serviceID.Get()
+		wantLabel := serviceLabelFor(d, sid)
+		if serviceLabel.Peek() != wantLabel {
+			c.Post(func() {
+				if !stopped.Load() && serviceID.Peek() == sid {
+					serviceLabel.Set(wantLabel)
+				}
+			})
+		}
 		vendor := ""
 		if d != nil {
 			vendor = d.Services[sid].Vendor
@@ -635,7 +676,10 @@ func (a *App) renderModelCard(c *ui.Context, kind, title, description string, op
 		})
 
 		fieldBlock("服务", "", func() {
-			ui.Select(serviceLabel, serviceOptions).Label(title + "服务").OnChange(clearPreview).Style(s.Width(s.Fill))
+			ui.Select(serviceLabel, serviceOptions).Label(title + "服务").OnChange(func() {
+				serviceID.Set(parseServiceID(settingsSig.Peek(), serviceLabel.Peek()))
+				clearPreview()
+			}).Style(s.Width(s.Fill))
 		})
 
 		fieldBlock("模型", "", func() {
@@ -644,13 +688,11 @@ func (a *App) renderModelCard(c *ui.Context, kind, title, description string, op
 				Placeholder("deepseek-v4-flash").
 				OnChange(clearPreview).
 				Style(s.Width(s.Fill), styleMono)
-			ui.Text(func() string {
-				n := len(candidates.Get())
-				if n == 0 {
-					return ""
-				}
-				return fmt.Sprintf("已列出 %d 个候选模型，也可以直接填写模型名称。", n)
-			}).Style(styleHintText)
+			ui.Show(func() bool { return len(candidates.Get()) > 0 }, func() {
+				ui.Text(func() string {
+					return fmt.Sprintf("已列出 %d 个候选模型，也可以直接填写模型名称。", len(candidates.Get()))
+				}).Style(styleHintText)
+			})
 		})
 
 		// 能力识别区域
@@ -658,8 +700,7 @@ func (a *App) renderModelCard(c *ui.Context, kind, title, description string, op
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Text("能力识别").Style(s.FontSize(13), s.FontWeight(s.Semibold))
 				ui.Button("检查能力").Disabled(func() bool {
-					d := settingsSig.Get()
-					return parseServiceID(d, serviceLabel.Get()) == "" || strings.TrimSpace(modelName.Get()) == ""
+					return serviceID.Get() == "" || strings.TrimSpace(modelName.Get()) == ""
 				}).OnClick(checkCap)
 			})
 			ui.Text(func() string {
@@ -703,8 +744,7 @@ func (a *App) renderModelCard(c *ui.Context, kind, title, description string, op
 			if d == nil {
 				return false
 			}
-			sid := parseServiceID(d, serviceLabel.Get())
-			return d.Services[sid].Vendor == "deepseek"
+			return d.Services[serviceID.Get()].Vendor == "deepseek"
 		}, func() {
 			fieldBlock("推理强度", "", func() {
 				ui.Select(reasoningEffort, []string{"high", "max"}).Label(title + "推理强度").Style(s.Width(s.Fill))
@@ -725,6 +765,7 @@ func (a *App) renderModelCard(c *ui.Context, kind, title, description string, op
 				}).OnClick(runTest)
 				if optional {
 					ui.Button("清除").Disabled(saving).OnClick(func() {
+						serviceID.Set("")
 						serviceLabel.Set(noneLabel)
 						modelName.Set("")
 						visionLabel.Set("自动识别")
@@ -903,6 +944,94 @@ func (a *App) renderAnswerTab(c *ui.Context, settingsSig *ui.Signal[*SettingsDat
 				}
 				return "保存配置"
 			}).Disabled(saving).OnClick(saveAnswer)
+		})
+	})
+}
+
+func (a *App) renderServerTab(c *ui.Context) {
+	info := a.info.Peek()
+	initHost := info.Host
+	if initHost == "" {
+		initHost = "127.0.0.1"
+	}
+	initPort := info.Port
+	if initPort <= 0 {
+		initPort = 8000
+	}
+
+	hostSig := ui.NewSignal(initHost)
+	portSig := ui.NewSignal(strconv.Itoa(initPort))
+	saving := ui.NewSignal(false)
+
+	saveServer := func() {
+		if saving.Peek() {
+			return
+		}
+		host := strings.TrimSpace(hostSig.Peek())
+		if host == "" {
+			showToast(c, "参数无效", "请填写监听主机地址。", true)
+			return
+		}
+		port, err := strconv.Atoi(strings.TrimSpace(portSig.Peek()))
+		if err != nil || port < 1 || port > 65535 {
+			showToast(c, "参数无效", "端口必须在 1 到 65535 之间。", true)
+			return
+		}
+		saving.Set(true)
+		go func() {
+			err := a.client.UpdateServer(context.Background(), host, port)
+			c.Post(func() {
+				saving.Set(false)
+				if err != nil {
+					showToast(c, "保存失败", err.Error(), true)
+					return
+				}
+				a.triggerRefreshInfo()
+				showToast(c, "保存成功", "监听配置已保存，重启应用后生效。", false)
+			})
+		}()
+	}
+
+	ui.Column().Style(styleCard, s.Width(s.Fill)).Children(func() {
+		ui.Column().Style(s.Gap(2)).Children(func() {
+			ui.Text("服务设置").Style(styleCardTitle)
+			ui.Text("配置本地 HTTP 题库服务的监听地址与端口，修改后需重启应用生效。").Style(styleHintText)
+		})
+
+		ui.Column().Style(styleSectionCard, s.Width(s.Fill), s.Gap(6)).Children(func() {
+			ui.Text(func() string {
+				addr := a.info.Get().Address
+				if addr == "" {
+					addr = "127.0.0.1:8000"
+				}
+				return "当前监听地址：http://" + addr
+			}).Style(styleMono, s.FontSize(13))
+			ui.Text(func() string {
+				v := a.info.Get().Version
+				if v == "" {
+					v = "dev"
+				}
+				return "当前版本：" + v
+			}).Style(styleHintText)
+		})
+
+		fieldBlock("监听主机", "本机使用建议填写 127.0.0.1；局域网或服务器部署可填写 0.0.0.0。", func() {
+			ui.TextInput(hostSig).Label("监听主机").Placeholder("127.0.0.1").Style(s.Width(s.Fill), styleMono)
+		})
+
+		fieldBlock("监听端口", "端口号范围 1 到 65535，默认 8000。", func() {
+			ui.TextInput(portSig).Label("监听端口").Placeholder("8000").Style(s.Width(s.Fill), styleMono)
+		})
+
+		ui.Divider()
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(8)).Children(func() {
+			ui.Text("修改端口后请记得在 OCS 脚本中重新复制题库配置。").Style(styleHintText)
+			ui.PrimaryButton(func() string {
+				if saving.Get() {
+					return "保存中..."
+				}
+				return "保存服务设置"
+			}).Disabled(saving).OnClick(saveServer)
 		})
 	})
 }

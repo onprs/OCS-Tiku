@@ -79,9 +79,11 @@ func main() {
 		Listen:      *listen,
 		Assets:      embedded,
 		FrontendDir: *frontendDir,
+		Version:     resolveVersion(),
 	})
 
 	var mainWin *mygo.Window
+	var application *uiapp.App
 	var quitting atomic.Bool
 
 	showMainWindow := func() {
@@ -93,6 +95,15 @@ func main() {
 		}
 		mainWin.Show()
 		mainWin.Focus()
+	}
+
+	navigateTo := func(path string) {
+		showMainWindow()
+		if application != nil && mainWin != nil {
+			mainWin.Update(func() {
+				application.Navigate(path)
+			})
+		}
 	}
 
 	mygo.App.OnSecondInstance(func(_ []string, _ string) {
@@ -132,7 +143,7 @@ func main() {
 		rt.StartBackground()
 		log.Printf("OCS 题库服务: %s (数据目录: %s)", rt.BaseURL(), rt.DataDir())
 
-		application := uiapp.New(uiapp.Options{
+		application = uiapp.New(uiapp.Options{
 			Client:      uiapp.NewHTTPClient(rt.BaseURL()),
 			InitialPath: "/",
 			HistoryMode: ui.HistoryMemory,
@@ -146,21 +157,85 @@ func main() {
 		hideOnStart := *background || mygo.App.WasOpenedAtLogin()
 		mainWin = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "OCS 题库",
-			Width:     1160,
-			Height:    780,
+			Width:     1180,
+			Height:    800,
 			MinWidth:  420,
 			MinHeight: 520,
 			Hidden:    hideOnStart,
 			StateKey:  "main",
 			Content:   ui.View(application.View()),
 		})
-		mainWin.OnClose(func(e *mygo.CloseEvent) {
-			if quitting.Load() {
-				return
-			}
-			e.PreventDefault()
-			mainWin.Hide()
+
+		appMenu := mygo.NewMenu([]*mygo.MenuItem{
+			{Role: mygo.RoleAppMenu},
+			{
+				Label: "文件",
+				Submenu: []*mygo.MenuItem{
+					{
+						Label:       "复制 OCS 题库配置",
+						Accelerator: "CmdOrCtrl+Shift+C",
+						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+							mygo.Clipboard.WriteText(rt.OCSConfigJSON())
+						},
+					},
+					{
+						Label: "在浏览器中打开",
+						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+							_ = mygo.Shell.OpenExternal(rt.BaseURL())
+						},
+					},
+					{
+						Label: "打开数据目录",
+						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+							_ = mygo.Shell.OpenPath(rt.DataDir())
+						},
+					},
+					mygo.Separator(),
+					{
+						Label:       "隐藏到托盘",
+						Accelerator: "CmdOrCtrl+W",
+						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+							if mainWin != nil {
+								mainWin.Hide()
+							}
+						},
+					},
+					{
+						Label:       "退出 OCS 题库",
+						Accelerator: "CmdOrCtrl+Q",
+						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+							quitting.Store(true)
+							mygo.App.Quit()
+						},
+					},
+				},
+			},
+			{Role: mygo.RoleEditMenu},
+			{
+				Label: "视图",
+				Submenu: []*mygo.MenuItem{
+					{
+						Label:       "数据看板",
+						Accelerator: "CmdOrCtrl+1",
+						Click:       func(_ *mygo.MenuItem, _ *mygo.Window) { navigateTo("/") },
+					},
+					{
+						Label:       "题库记录",
+						Accelerator: "CmdOrCtrl+2",
+						Click:       func(_ *mygo.MenuItem, _ *mygo.Window) { navigateTo("/records") },
+					},
+					{
+						Label:       "系统设置",
+						Accelerator: "CmdOrCtrl+3",
+						Click:       func(_ *mygo.MenuItem, _ *mygo.Window) { navigateTo("/settings") },
+					},
+					mygo.Separator(),
+					{Role: mygo.RoleToggleFullScreen},
+				},
+			},
+			{Role: mygo.RoleWindowMenu},
 		})
+		mygo.App.SetMenu(appMenu)
 
 		autoStartItem := &mygo.MenuItem{
 			ID:      "open-at-login",
@@ -230,6 +305,16 @@ func main() {
 			}
 			return
 		}
+
+		// 托盘创建成功后，关闭窗口默认隐藏到托盘保持题库服务常驻。
+		mainWin.OnClose(func(e *mygo.CloseEvent) {
+			if quitting.Load() {
+				return
+			}
+			e.PreventDefault()
+			mainWin.Hide()
+		})
+
 		tray.OnClick(func() {
 			if runtime.GOOS == "darwin" {
 				return

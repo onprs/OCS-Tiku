@@ -288,6 +288,30 @@ func (c *Config) deleteService(id string) error {
 	return nil
 }
 
+// updateServer 更新监听主机与端口，保存后需重启生效。
+func (c *Config) updateServer(host string, port int) error {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return errors.New("请填写监听主机")
+	}
+	if strings.ContainsAny(host, " \t\r\n/:") && !strings.HasPrefix(host, "[") {
+		return errors.New("监听主机格式无效")
+	}
+	if port < 1 || port > 65535 {
+		return errors.New("端口必须在 1 到 65535 之间")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	old := c.data
+	c.data.Server.Host = host
+	c.data.Server.Port = port
+	if err := c.save(); err != nil {
+		c.data = old
+		return err
+	}
+	return nil
+}
+
 // updateAnswer 更新回答模型与转述模型。
 func (c *Config) updateAnswer(v AnswerConfig) error {
 	if v.Temperature < 0 || v.Temperature > 2 {

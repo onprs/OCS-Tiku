@@ -71,6 +71,12 @@ func (c *httpClient) doJSON(ctx context.Context, method, path string, body any, 
 	return nil
 }
 
+func (c *httpClient) GetInfo(ctx context.Context) (AppInfo, error) {
+	var out AppInfo
+	err := c.doJSON(ctx, http.MethodGet, "/api/info", nil, &out)
+	return out, err
+}
+
 func (c *httpClient) GetDashboard(ctx context.Context) (DashboardData, error) {
 	var out DashboardData
 	err := c.doJSON(ctx, http.MethodGet, "/api/dashboard", nil, &out)
@@ -89,15 +95,30 @@ func (c *httpClient) GetOCSConfig(ctx context.Context) (string, error) {
 	return string(formatted), nil
 }
 
-func (c *httpClient) GetRecords(ctx context.Context, page, limit int) (RecordsResponse, error) {
+func (c *httpClient) GetRecords(ctx context.Context, page, limit int, query, status string) (RecordsResponse, error) {
+	q := url.Values{}
+	q.Set("page", fmt.Sprintf("%d", page))
+	q.Set("limit", fmt.Sprintf("%d", limit))
+	if strings.TrimSpace(query) != "" {
+		q.Set("q", strings.TrimSpace(query))
+	}
+	if status != "" && status != "all" {
+		q.Set("status", status)
+	}
 	var out RecordsResponse
-	err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("/api/records?page=%d&limit=%d", page, limit), nil, &out)
+	err := c.doJSON(ctx, http.MethodGet, "/api/records?"+q.Encode(), nil, &out)
 	return out, err
 }
 
 func (c *httpClient) GetRecord(ctx context.Context, id int64) (RecordDetail, error) {
 	var out RecordDetail
 	err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("/api/records/%d", id), nil, &out)
+	return out, err
+}
+
+func (c *httpClient) SearchQuestion(ctx context.Context, req SearchRequest) (SearchResponse, error) {
+	var out SearchResponse
+	err := c.doJSON(ctx, http.MethodPost, "/api/search", req, &out)
 	return out, err
 }
 
@@ -121,6 +142,10 @@ func (c *httpClient) DeleteService(ctx context.Context, id string) error {
 
 func (c *httpClient) UpdateAnswer(ctx context.Context, answer AnswerConfig) error {
 	return c.doJSON(ctx, http.MethodPut, "/api/settings/answer", answer, nil)
+}
+
+func (c *httpClient) UpdateServer(ctx context.Context, host string, port int) error {
+	return c.doJSON(ctx, http.MethodPut, "/api/settings/server", map[string]any{"host": host, "port": port}, nil)
 }
 
 func (c *httpClient) GetCapability(ctx context.Context, model ModelConfig) (Capability, error) {

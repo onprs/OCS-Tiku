@@ -382,6 +382,64 @@ func (s *Store) list(ctx context.Context, limit, offset int) ([]RecordSummary, e
 	return result, rows.Err()
 }
 
+func recordFilterWhere(query, status string) (string, []any) {
+	var conds []string
+	var args []any
+	q := strings.TrimSpace(query)
+	if q != "" {
+		pattern := "%" + escapeLike(q) + "%"
+		conds = append(conds, `(processed_title LIKE ? ESCAPE '\' OR raw_title LIKE ? ESCAPE '\' OR answer LIKE ? ESCAPE '\')`)
+		args = append(args, pattern, pattern, pattern)
+	}
+	switch strings.TrimSpace(status) {
+	case "ok":
+		conds = append(conds, `status='complete' AND trim(answer)!='' AND upper(answer) NOT LIKE 'ERROR%'`)
+	case "error":
+		conds = append(conds, `status='complete' AND (trim(answer)='' OR upper(answer) LIKE 'ERROR%')`)
+	case "retried":
+		conds = append(conds, `retry_count > 0`)
+	case "pending":
+		conds = append(conds, `status='pending'`)
+	}
+	if len(conds) == 0 {
+		return "", nil
+	}
+	return " WHERE " + strings.Join(conds, " AND "), args
+}
+
+func (s *Store) listFiltered(ctx context.Context, query, status string, limit, offset int) ([]RecordSummary, error) {
+	where, args := recordFilterWhere(query, status)
+	if where == "" {
+		return s.list(ctx, limit, offset)
+	}
+	args = append(args, limit, offset)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, timestamp, type, status, substr(processed_title,1,300),
+		substr(answer,1,200), total_time_ms, retry_count FROM records`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []RecordSummary{}
+	for rows.Next() {
+		var r RecordSummary
+		if err := rows.Scan(&r.ID, &r.Timestamp, &r.Type, &r.Status, &r.ProcessedTitle, &r.Answer, &r.TotalTimeMS, &r.RetryCount); err != nil {
+			return nil, err
+		}
+		result = append(result, r)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) countFiltered(ctx context.Context, query, status string) (int, error) {
+	where, args := recordFilterWhere(query, status)
+	if where == "" {
+		return s.count(ctx)
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM records"+where, args...).Scan(&n)
+	return n, err
+}
+
 func (s *Store) count(ctx context.Context) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM records").Scan(&n)

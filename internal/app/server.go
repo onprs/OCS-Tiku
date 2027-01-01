@@ -30,6 +30,7 @@ type Server struct {
 	assets   fs.FS
 	imageDir string
 	address  string
+	version  string
 }
 
 func jsonResponse(w http.ResponseWriter, status int, value any) {
@@ -73,9 +74,11 @@ func (s *Server) handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		jsonResponse(w, http.StatusOK, map[string]bool{"ok": true})
 	})
+	mux.HandleFunc("GET /api/info", s.info)
 	mux.HandleFunc("GET /api/settings", s.settings)
 	mux.HandleFunc("GET /api/config", s.ocsConfig)
 	mux.HandleFunc("PUT /api/settings/answer", s.updateAnswer)
+	mux.HandleFunc("PUT /api/settings/server", s.updateServer)
 	mux.HandleFunc("POST /api/services/{id}", s.createService)
 	mux.HandleFunc("PUT /api/services/{id}", s.updateService)
 	mux.HandleFunc("DELETE /api/services/{id}", s.deleteService)
@@ -159,6 +162,52 @@ type settingsView struct {
 	Answer     AnswerConfig             `json:"answer"`
 	Capability map[string]Capability    `json:"capability"`
 	Catalog    catalog.Status           `json:"catalog"`
+}
+
+type infoView struct {
+	Version          string `json:"version"`
+	Address          string `json:"address"`
+	Host             string `json:"host"`
+	Port             int    `json:"port"`
+	AnswerModel      string `json:"answer_model"`
+	AnswerConfigured bool   `json:"answer_configured"`
+}
+
+func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
+	cfg := s.config.snapshot()
+	address := s.address
+	if address == "" {
+		address = fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
+	}
+	ver := s.version
+	if ver == "" {
+		ver = "dev"
+	}
+	svc := cfg.Services[cfg.Answer.Answer.Service]
+	configured := !answerDisabled(cfg.Answer.Answer) && svc.Protocol != "" && (svc.Protocol == ProtocolOllamaChat || strings.TrimSpace(svc.APIKey) != "")
+	jsonResponse(w, 200, infoView{
+		Version:          ver,
+		Address:          address,
+		Host:             cfg.Server.Host,
+		Port:             cfg.Server.Port,
+		AnswerModel:      modelLabel(svc, cfg.Answer.Answer),
+		AnswerConfigured: configured,
+	})
+}
+
+func (s *Server) updateServer(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Host string `json:"host"`
+		Port int    `json:"port"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if err := s.config.updateServer(body.Host, body.Port); err != nil {
+		jsonError(w, http.StatusBadRequest, err)
+		return
+	}
+	jsonResponse(w, 200, map[string]bool{"ok": true})
 }
 
 func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
@@ -356,12 +405,20 @@ func (s *Server) records(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 400, err)
 		return
 	}
-	count, err := s.store.count(r.Context())
+	query := r.URL.Query().Get("q")
+	status := r.URL.Query().Get("status")
+	switch status {
+	case "", "all", "ok", "error", "retried", "pending":
+	default:
+		jsonError(w, 400, errors.New("参数 status 无效"))
+		return
+	}
+	count, err := s.store.countFiltered(r.Context(), query, status)
 	if err != nil {
 		jsonError(w, 500, err)
 		return
 	}
-	items, err := s.store.list(r.Context(), limit, (page-1)*limit)
+	items, err := s.store.listFiltered(r.Context(), query, status, limit, (page-1)*limit)
 	if err != nil {
 		jsonError(w, 500, err)
 		return

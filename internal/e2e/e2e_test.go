@@ -145,6 +145,28 @@ func TestFullStackBackendAndNativeUI(t *testing.T) {
 		t.Fatalf("切换系统设置页失败: %v", err)
 	}
 	waitText(t, tester, "本地测试服务")
+
+	// 5. 通过界面内置“测试答题”弹窗走完整真实 /api/search 闭环
+	if err := tester.Click("数据看板"); err != nil {
+		t.Fatalf("返回数据看板失败: %v", err)
+	}
+	waitText(t, tester, "测试答题")
+	if err := tester.Click("测试答题"); err != nil {
+		t.Fatalf("打开测试答题弹窗失败: %v", err)
+	}
+	waitText(t, tester, "示例单选题")
+	if err := tester.Click("示例单选题"); err != nil {
+		t.Fatalf("选择示例单选题失败: %v", err)
+	}
+	if err := tester.Click("开始测试"); err != nil {
+		t.Fatalf("提交模拟测试失败: %v", err)
+	}
+	waitText(t, tester, "返回答案")
+	if err := tester.Click("查看题库记录"); err != nil {
+		t.Fatalf("从测试弹窗跳转题库记录失败: %v", err)
+	}
+	waitText(t, tester, "共 2 条记录")
+
 	if u := tester.Untracked(); len(u) > 0 {
 		t.Errorf("存在未追踪信号读取: %v", u)
 	}

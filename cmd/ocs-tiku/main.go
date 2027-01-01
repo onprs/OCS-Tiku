@@ -38,6 +38,7 @@ func main() {
 		Listen:      *listen,
 		Assets:      embedded,
 		FrontendDir: *frontendDir,
+		Version:     version,
 	})
 	if err != nil {
 		log.Fatal(err)

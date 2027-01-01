@@ -10,12 +10,16 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+var statusFilterCodes = []string{"all", "ok", "error", "retried"}
+
 func (a *App) renderRecordsPage() {
 	c := ui.Current()
 	stopped := &atomic.Bool{}
 	ui.OnCleanup(func() { stopped.Store(true) })
 
 	page := ui.NewSignal(1)
+	searchQuery := ui.NewSignal("")
+	filterIndex := ui.NewSignal(0)
 	resp := ui.NewSignalFunc(RecordsResponse{Pages: 1}, nil)
 	loading := ui.NewSignal(true)
 	loadErr := ui.NewSignal("")
@@ -35,14 +39,24 @@ func (a *App) renderRecordsPage() {
 	}
 	ui.OnCleanup(stopDetailPoll)
 
-	fetchRecords := func(p int) {
+	currentFilter := func() string {
+		idx := filterIndex.Peek()
+		if idx >= 0 && idx < len(statusFilterCodes) {
+			return statusFilterCodes[idx]
+		}
+		return "all"
+	}
+
+	var fetchSeq atomic.Int64
+	fetchRecords := func(p int, q, st string) {
+		seq := fetchSeq.Add(1)
 		go func() {
-			data, err := a.client.GetRecords(context.Background(), p, 50)
+			data, err := a.client.GetRecords(context.Background(), p, 50, q, st)
 			if stopped.Load() {
 				return
 			}
 			c.Post(func() {
-				if stopped.Load() || page.Peek() != p {
+				if stopped.Load() || fetchSeq.Load() != seq {
 					return
 				}
 				loading.Set(false)
@@ -57,6 +71,12 @@ func (a *App) renderRecordsPage() {
 				resp.Set(data)
 			})
 		}()
+	}
+
+	applyFilterAndReload := func() {
+		page.Set(1)
+		loading.Set(true)
+		fetchRecords(1, searchQuery.Peek(), currentFilter())
 	}
 
 	var fetchDetail func(id int64, silent bool)
@@ -114,52 +134,84 @@ func (a *App) renderRecordsPage() {
 		selectedID.Set(0)
 	}
 
-	fetchRecords(1)
+	fetchRecords(1, "", "all")
 	if !a.disablePolling {
 		stopPoll := scheduleRepeating(c, a.refreshInterval, stopped, func() {
-			fetchRecords(page.Peek())
+			fetchRecords(page.Peek(), searchQuery.Peek(), currentFilter())
 		})
 		ui.OnCleanup(stopPoll)
 	}
 
-	// 监听弹窗关闭时清理轮询
 	ui.Effect(func() {
 		if !detailOpen.Get() {
 			stopDetailPoll()
 		}
 	})
 
+	// 测试答题产生新记录时自动刷新
+	ui.Effect(func() {
+		if a.recordsVersion.Get() > 0 {
+			fetchRecords(page.Peek(), searchQuery.Peek(), currentFilter())
+		}
+	})
+
+	narrow := ui.NewMemo(func() bool {
+		return c.Size().Get().Width < 760
+	})
+
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.MaxWidth(1140),
 		s.Padding(24),
-		s.Gap(18),
+		s.Gap(16),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(10)).Children(func() {
 			ui.Column().Style(s.Gap(4)).Children(func() {
 				ui.Text("题库运行记录").Style(stylePageTitle)
 				ui.Text("实时查看每一次的大模型解析请求与状态，点击记录查看详情。").Style(stylePageSubtitle)
 			})
-			ui.Button("刷新").OnClick(func() {
-				fetchRecords(page.Peek())
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Button("测试答题").OnClick(func() {
+					a.testDialogOpen.Set(true)
+				})
+				ui.Button("刷新").OnClick(func() {
+					fetchRecords(page.Peek(), searchQuery.Peek(), currentFilter())
+				})
 			})
+		})
+
+		// 搜索与状态筛选栏
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(10)).Children(func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Grow(1), s.MinWidth(220)).Children(func() {
+				ui.SearchField(searchQuery).
+					Placeholder("搜索题目或答案关键词...").
+					OnSubmit(applyFilterAndReload).
+					Label("搜索记录").
+					Style(s.Grow(1), s.MaxWidth(360))
+				ui.Button("搜索").OnClick(applyFilterAndReload)
+			})
+			ui.Segmented(filterIndex, "全部", "成功", "失败", "有重试").
+				Label("状态筛选").
+				OnChange(applyFilterAndReload)
 		})
 
 		// 记录列表卡片
 		ui.Column().Style(styleCard, s.Width(s.Fill), s.Padding(0), s.Gap(0), s.Overflow(s.Clip)).Children(func() {
-			// 表头
-			ui.Box().Style(
-				s.Width(s.Fill),
-				s.Columns(s.Tracks(s.Fixed(64), s.Fr(3), s.Fixed(86), s.Fr(2), s.Fixed(164))),
-				s.Background(colorSubtle),
-				s.BorderWidth(0, 0, 1, 0),
-				s.BorderColor(s.Palette.Border),
-				s.Padding(12, 16),
-				s.Gap(12),
-			).Children(func() {
-				for _, col := range []string{"ID", "题目", "题型", "解析结果", "请求时间"} {
-					ui.Text(col).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
-				}
+			// 宽屏表头
+			ui.Show(func() bool { return !narrow.Get() }, func() {
+				ui.Box().Style(
+					s.Width(s.Fill),
+					s.Columns(s.Tracks(s.Fixed(60), s.Fr(3), s.Fixed(82), s.Fr(2), s.Fixed(158))),
+					s.Background(colorSubtle),
+					s.BorderWidth(0, 0, 1, 0),
+					s.BorderColor(s.Palette.Border),
+					s.Padding(12, 16),
+					s.Gap(12),
+				).Children(func() {
+					for _, col := range []string{"ID", "题目", "题型", "解析结果", "请求时间"} {
+						ui.Text(col).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+					}
+				})
 			})
 
 			ui.Dynamic(func() {
@@ -182,6 +234,7 @@ func (a *App) renderRecordsPage() {
 					})
 					return
 				}
+				isNarrow := narrow.Get()
 				ui.Column().Style(s.Width(s.Fill)).Children(func() {
 					for i, rec := range items {
 						record := rec
@@ -193,9 +246,54 @@ func (a *App) renderRecordsPage() {
 						if titleText == "" {
 							titleText = "(空)"
 						}
+
+						renderResultBadges := func() {
+							if record.Status == "pending" {
+								ui.Text("处理中...").Style(s.FontSize(12), s.Italic(true), s.TextColor(s.Palette.TextMuted))
+								return
+							}
+							ans := record.Answer
+							if ans == "" {
+								ans = "未返回有效答案"
+							}
+							if isErrorAnswer(record.Status, record.Answer) {
+								pillBadge(ans, colorDangerSoft, colorDangerText)
+							} else {
+								pillBadge(ans, colorSuccessSoft, colorSuccessText)
+							}
+							if record.RetryCount > 0 {
+								pillBadge(fmt.Sprintf("重试 %d 次", record.RetryCount), colorWarnSoft, colorWarnText)
+							}
+						}
+
+						if isNarrow {
+							ui.Column().Style(
+								s.Width(s.Fill),
+								s.Padding(12, 14),
+								s.Gap(8),
+								s.BorderWidth(0, 0, borderBottom, 0),
+								s.BorderColor(s.Palette.Border),
+								s.Hover(s.Background(s.Palette.SurfaceHover)),
+								s.Cursor(s.CursorPointer),
+							).OnClick(func() {
+								openDetail(record.ID)
+							}).Children(func() {
+								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+									ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+										ui.Text(fmt.Sprintf("#%d", record.ID)).Style(styleMono, s.TextColor(s.Palette.TextMuted))
+										pillBadge(questionTypeLabel(record.Type), colorSubtle, s.Palette.Text)
+									})
+									ui.Text(formatTimestamp(record.Timestamp)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+								})
+								ui.Text(titleText).Style(s.FontSize(13), s.FontWeight(s.Medium), s.MaxLines(2))
+								ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(renderResultBadges)
+							})
+							continue
+						}
+
 						ui.Box().Style(
 							s.Width(s.Fill),
-							s.Columns(s.Tracks(s.Fixed(64), s.Fr(3), s.Fixed(86), s.Fr(2), s.Fixed(164))),
+							s.Columns(s.Tracks(s.Fixed(60), s.Fr(3), s.Fixed(82), s.Fr(2), s.Fixed(158))),
 							s.Align(s.Center),
 							s.Padding(12, 16),
 							s.Gap(12),
@@ -211,24 +309,7 @@ func (a *App) renderRecordsPage() {
 							ui.Row().Style(s.Align(s.Center)).Children(func() {
 								pillBadge(questionTypeLabel(record.Type), colorSubtle, s.Palette.Text)
 							})
-							ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-								if record.Status == "pending" {
-									ui.Text("处理中...").Style(s.FontSize(12), s.Italic(true), s.TextColor(s.Palette.TextMuted))
-								} else {
-									ans := record.Answer
-									if ans == "" {
-										ans = "未返回有效答案"
-									}
-									if isErrorAnswer(record.Status, record.Answer) {
-										pillBadge(ans, colorDangerSoft, colorDangerText)
-									} else {
-										pillBadge(ans, colorSuccessSoft, colorSuccessText)
-									}
-									if record.RetryCount > 0 {
-										pillBadge(fmt.Sprintf("重试 %d 次", record.RetryCount), colorWarnSoft, colorWarnText)
-									}
-								}
-							})
+							ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(renderResultBadges)
 							ui.Text(formatTimestamp(record.Timestamp)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
 						})
 					}
@@ -250,7 +331,7 @@ func (a *App) renderRecordsPage() {
 						next := page.Peek() - 1
 						page.Set(next)
 						loading.Set(true)
-						fetchRecords(next)
+						fetchRecords(next, searchQuery.Peek(), currentFilter())
 					}
 				})
 				ui.Button("下一页").Disabled(func() bool {
@@ -260,7 +341,7 @@ func (a *App) renderRecordsPage() {
 						next := page.Peek() + 1
 						page.Set(next)
 						loading.Set(true)
-						fetchRecords(next)
+						fetchRecords(next, searchQuery.Peek(), currentFilter())
 					}
 				})
 			})
@@ -271,8 +352,8 @@ func (a *App) renderRecordsPage() {
 			panel.Style(
 				s.Width(func() s.Length {
 					w := c.Size().Get().Width - 32
-					if w > 640 {
-						w = 640
+					if w > 660 {
+						w = 660
 					}
 					if w < 280 {
 						w = 280
@@ -305,7 +386,14 @@ func (a *App) renderRecordsPage() {
 
 			ui.Divider()
 
-			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Scroll), s.Gap(14)).Children(func() {
+			ui.Column().Style(
+				s.Width(s.Fill),
+				s.Grow(1),
+				s.MinHeight(0),
+				s.Overflow(s.Scroll),
+				s.Padding(0, 14, 0, 0),
+				s.Gap(14),
+			).Children(func() {
 				ui.Dynamic(func() {
 					if detailLoading.Get() {
 						ui.Text("正在加载详情...").Style(styleHintText)

@@ -71,16 +71,60 @@ func (a *App) renderDashboardPage() {
 		ui.OnCleanup(stopPoll)
 	}
 
+	// 测试答题产生新记录后自动刷新看板统计
+	ui.Effect(func() {
+		if a.recordsVersion.Get() > 0 {
+			fetchDashboard()
+		}
+	})
+
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.MaxWidth(1080),
 		s.Padding(24),
-		s.Gap(20),
+		s.Gap(18),
 	).Children(func() {
 		// 页头
-		ui.Column().Style(s.Gap(4)).Children(func() {
-			ui.Text("数据看板").Style(stylePageTitle)
-			ui.Text("OCS 题库的运行概览与大模型解析数据统计。").Style(stylePageSubtitle)
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Gap(4)).Children(func() {
+				ui.Text("数据看板").Style(stylePageTitle)
+				ui.Text("OCS 题库的运行概览与大模型解析数据统计。").Style(stylePageSubtitle)
+			})
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Button("测试答题").OnClick(func() {
+					a.testDialogOpen.Set(true)
+				})
+				ui.Button("刷新").OnClick(func() {
+					fetchDashboard()
+					a.triggerRefreshInfo()
+				})
+			})
+		})
+
+		// 未配置回答模型或密钥时的快速引导横幅
+		ui.Show(func() bool {
+			return a.infoLoaded.Get() && !a.info.Get().AnswerConfigured
+		}, func() {
+			ui.Row().Style(
+				s.Width(s.Fill),
+				s.Background(colorWarnSoft),
+				s.BorderWidth(1),
+				s.BorderColor(s.Palette.Warning),
+				s.Radius(10),
+				s.Padding(12, 16),
+				s.Align(s.Center),
+				s.Justify(s.SpaceBetween),
+				s.Wrap(true),
+				s.Gap(10),
+			).Children(func() {
+				ui.Column().Style(s.Gap(2)).Children(func() {
+					ui.Text("尚未完成模型配置").Style(s.FontSize(13), s.FontWeight(s.Semibold), s.TextColor(colorWarnText))
+					ui.Text("请前往系统设置填入模型服务 API Key 并选择回答模型，之后即可开始答题。").Style(s.FontSize(12), s.TextColor(colorWarnText))
+				})
+				ui.PrimaryButton("前往配置").OnClick(func() {
+					a.Navigate("/settings")
+				})
+			})
 		})
 
 		// 四项指标卡（宽屏 4 列，中等 2 列，窄屏 1 列）
@@ -112,6 +156,10 @@ func (a *App) renderDashboardPage() {
 				func() string {
 					if loadErr.Get() != "" {
 						return "数据加载失败"
+					}
+					avg := dashboard.Get().Stats.AvgTimeMS
+					if avg > 0 {
+						return fmt.Sprintf("平均耗时 %d ms", avg)
 					}
 					return "运行正常"
 				},

@@ -189,3 +189,68 @@ func TestSettingsAPIHidesInternalPrompts(t *testing.T) {
 		t.Fatalf("/api/settings 应返回默认重试次数: %s", text)
 	}
 }
+
+func TestInfoAndServerSettingsAndRecordFilter(t *testing.T) {
+	s, web, _ := setupServer(t)
+	s.version = "v0.3.0"
+	s.address = "127.0.0.1:8123"
+
+	var info struct {
+		Version          string `json:"version"`
+		Address          string `json:"address"`
+		Host             string `json:"host"`
+		Port             int    `json:"port"`
+		AnswerConfigured bool   `json:"answer_configured"`
+	}
+	requestJSON(t, web, http.MethodGet, "/api/info", nil, http.StatusOK, &info)
+	if info.Version != "v0.3.0" || info.Address != "127.0.0.1:8123" || info.Host != "127.0.0.1" || info.Port != 8000 || info.AnswerConfigured {
+		t.Fatalf("/api/info 返回异常: %+v", info)
+	}
+
+	requestJSON(t, web, http.MethodPut, "/api/settings/server", map[string]any{"host": "0.0.0.0", "port": 9001}, http.StatusOK, nil)
+	requestJSON(t, web, http.MethodPut, "/api/settings/server", map[string]any{"host": "", "port": 9001}, http.StatusBadRequest, nil)
+	requestJSON(t, web, http.MethodPut, "/api/settings/server", map[string]any{"host": "127.0.0.1", "port": 70000}, http.StatusBadRequest, nil)
+	requestJSON(t, web, http.MethodGet, "/api/info", nil, http.StatusOK, &info)
+	if info.Host != "0.0.0.0" || info.Port != 9001 {
+		t.Fatalf("监听设置未持久化: %+v", info)
+	}
+
+	ctx := t.Context()
+	addRec := func(title, answer string, retries int) {
+		id, err := s.store.pending(ctx, "single")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.store.complete(ctx, Record{
+			ID: id, Timestamp: time.Now().Format("2006-01-02T15:04:05"), Type: "single",
+			RawTitle: title, ProcessedTitle: title, Answer: answer, RetryCount: retries,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addRec("TCP 三次握手原理", "A", 0)
+	addRec("UDP 协议特点", "ERROR: 超时", 2)
+	addRec("HTTP 状态码含义", "B", 1)
+
+	var resp struct {
+		Records []RecordSummary `json:"records"`
+		Total   int             `json:"total"`
+	}
+	requestJSON(t, web, http.MethodGet, "/api/records?q=TCP", nil, http.StatusOK, &resp)
+	if resp.Total != 1 || len(resp.Records) != 1 || !strings.Contains(resp.Records[0].ProcessedTitle, "TCP") {
+		t.Fatalf("关键词搜索结果异常: %+v", resp)
+	}
+	requestJSON(t, web, http.MethodGet, "/api/records?status=error", nil, http.StatusOK, &resp)
+	if resp.Total != 1 || !strings.HasPrefix(resp.Records[0].Answer, "ERROR:") {
+		t.Fatalf("失败记录筛选异常: %+v", resp)
+	}
+	requestJSON(t, web, http.MethodGet, "/api/records?status=retried", nil, http.StatusOK, &resp)
+	if resp.Total != 2 {
+		t.Fatalf("重试记录筛选异常: %+v", resp)
+	}
+	requestJSON(t, web, http.MethodGet, "/api/records?status=ok", nil, http.StatusOK, &resp)
+	if resp.Total != 2 {
+		t.Fatalf("成功记录筛选异常: %+v", resp)
+	}
+	requestJSON(t, web, http.MethodGet, "/api/records?status=invalid", nil, http.StatusBadRequest, nil)
+}

@@ -2,8 +2,11 @@ package uiapp_test
 
 import (
 	"encoding/json"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +28,7 @@ type recordedReq struct {
 type mockEnv struct {
 	mu             sync.Mutex
 	requests       []recordedReq
+	info           uiapp.AppInfo
 	settings       uiapp.SettingsData
 	completed      atomic.Bool
 	detailRequests atomic.Int32
@@ -35,6 +39,14 @@ func newMockEnv(t *testing.T) *mockEnv {
 	t.Helper()
 	capZero := uiapp.Capability{}
 	env := &mockEnv{
+		info: uiapp.AppInfo{
+			Version:          "v0.3.0",
+			Address:          "127.0.0.1:8000",
+			Host:             "127.0.0.1",
+			Port:             8000,
+			AnswerModel:      "DeepSeek (saved-model)",
+			AnswerConfigured: true,
+		},
 		settings: uiapp.SettingsData{
 			Services: map[string]uiapp.ServiceConfig{
 				"deepseek": {
@@ -126,9 +138,14 @@ func newMockEnv(t *testing.T) *mockEnv {
 		env.mu.Unlock()
 
 		switch {
+		case r.URL.Path == "/api/info":
+			env.mu.Lock()
+			infoSnap := env.info
+			env.mu.Unlock()
+			writeJSON(w, 200, infoSnap)
 		case r.URL.Path == "/api/dashboard":
 			writeJSON(w, 200, uiapp.DashboardData{
-				Stats: uiapp.Stats{Today: 7, Total: 12, SuccessRate: 92, TodayTokens: 123, TotalTokens: 456},
+				Stats: uiapp.Stats{Today: 7, Total: 12, SuccessRate: 92, AvgTimeMS: 1250, TodayTokens: 123, TotalTokens: 456},
 				DailyCounts: []uiapp.DailyCount{
 					{Date: "2026-12-28", Count: 5},
 					{Date: "2026-12-29", Count: 7},
@@ -136,11 +153,22 @@ func newMockEnv(t *testing.T) *mockEnv {
 			})
 		case r.URL.Path == "/api/config":
 			writeJSON(w, 200, []map[string]any{{"name": "OCS超星LLM题库", "method": "post", "url": "http://127.0.0.1:8000/api/search"}})
+		case r.URL.Path == "/api/search" && r.Method == http.MethodPost:
+			title, _ := bodyMap["title"].(string)
+			writeJSON(w, 200, uiapp.SearchResponse{Question: title, Answer: "A"})
 		case r.URL.Path == "/api/settings":
 			env.mu.Lock()
 			snap := env.settings
 			env.mu.Unlock()
 			writeJSON(w, 200, snap)
+		case r.URL.Path == "/api/settings/server" && r.Method == http.MethodPut:
+			host, _ := bodyMap["host"].(string)
+			port, _ := bodyMap["port"].(float64)
+			env.mu.Lock()
+			env.info.Host = host
+			env.info.Port = int(port)
+			env.mu.Unlock()
+			writeJSON(w, 200, map[string]bool{"ok": true})
 		case r.URL.Path == "/api/settings/answer" && r.Method == http.MethodPut:
 			raw, _ := json.Marshal(bodyMap)
 			var ans uiapp.AnswerConfig
@@ -163,15 +191,37 @@ func newMockEnv(t *testing.T) *mockEnv {
 			env.settings.Services[id] = svc
 			env.mu.Unlock()
 			writeJSON(w, 201, map[string]bool{"ok": true})
+		case strings.HasPrefix(r.URL.Path, "/api/services/") && r.Method == http.MethodDelete:
+			id := strings.TrimPrefix(r.URL.Path, "/api/services/")
+			env.mu.Lock()
+			delete(env.settings.Services, id)
+			env.mu.Unlock()
+			writeJSON(w, 200, map[string]bool{"ok": true})
 		case r.URL.Path == "/api/models/list":
 			writeJSON(w, 200, uiapp.ModelListResponse{Vendor: r.URL.Query().Get("vendor"), Models: []uiapp.ModelEntry{}})
 		case strings.HasPrefix(r.URL.Path, "/api/test/"):
 			writeJSON(w, 200, map[string]bool{"ok": true})
 		case r.URL.Path == "/api/records":
 			p := pendingOrDone()
+			all := []uiapp.RecordSummary{p.RecordSummary, retried.RecordSummary}
+			q := strings.TrimSpace(r.URL.Query().Get("q"))
+			st := r.URL.Query().Get("status")
+			filtered := make([]uiapp.RecordSummary, 0, len(all))
+			for _, rec := range all {
+				if q != "" && !strings.Contains(rec.ProcessedTitle, q) && !strings.Contains(rec.Answer, q) {
+					continue
+				}
+				if st == "retried" && rec.RetryCount == 0 {
+					continue
+				}
+				if st == "ok" && (rec.Status != "complete" || rec.Answer == "") {
+					continue
+				}
+				filtered = append(filtered, rec)
+			}
 			writeJSON(w, 200, uiapp.RecordsResponse{
-				Records: []uiapp.RecordSummary{p.RecordSummary, retried.RecordSummary},
-				Total:   2,
+				Records: filtered,
+				Total:   len(filtered),
 				Page:    1,
 				Pages:   1,
 			})
@@ -213,8 +263,10 @@ func TestDashboardRecordsAndSettingsFlow(t *testing.T) {
 	tester := ui.NewTester(application.View(), 1200, 820)
 	defer tester.Close()
 
-	// 1. 数据看板统计、OCS 配置展开与一键复制
+	// 1. 数据看板统计、运行状态、OCS 配置展开与一键复制
 	waitForText(t, tester, "累计 456 tokens")
+	waitForText(t, tester, "平均耗时 1250 ms")
+	waitForText(t, tester, "v0.3.0")
 	if err := tester.Click("展开配置"); err != nil {
 		t.Fatalf("点击展开配置失败: %v", err)
 	}
@@ -225,6 +277,22 @@ func TestDashboardRecordsAndSettingsFlow(t *testing.T) {
 	tester.Advance(20 * time.Millisecond)
 	if !strings.Contains(tester.Clipboard(), "/api/search") {
 		t.Fatalf("剪贴板未写入 OCS 题库配置: %q", tester.Clipboard())
+	}
+
+	// 1.5 模拟测试答题弹窗全流程
+	if err := tester.Click("测试答题"); err != nil {
+		t.Fatalf("点击测试答题失败: %v", err)
+	}
+	waitForText(t, tester, "示例单选题")
+	if err := tester.Click("示例单选题"); err != nil {
+		t.Fatalf("点击示例单选题失败: %v", err)
+	}
+	if err := tester.Click("开始测试"); err != nil {
+		t.Fatalf("点击开始测试失败: %v", err)
+	}
+	waitForText(t, tester, "返回答案")
+	if err := tester.Click("关闭"); err != nil {
+		t.Fatalf("关闭测试弹窗失败: %v", err)
 	}
 
 	// 2. 切换到系统设置 -> 模型服务
@@ -249,15 +317,6 @@ func TestDashboardRecordsAndSettingsFlow(t *testing.T) {
 		t.Fatal("通义千问服务未写入后端")
 	}
 	env.mu.Unlock()
-	if err := tester.Click("自定义服务"); err != nil {
-		t.Fatalf("点击自定义服务失败: %v", err)
-	}
-	waitForText(t, tester, "服务标识")
-	if err := tester.Click("取消"); err != nil {
-		t.Fatalf("取消自定义服务失败: %v", err)
-	}
-	waitForText(t, tester, "自定义服务")
-	// 通过按钮角色精确点击添加服务中的 DeepSeek 模板按钮
 	if info, ok := tester.AccessByRole(ui.RoleButton, "DeepSeek"); ok {
 		tester.ClickAt(ui.Point{X: info.Bounds.X + info.Bounds.W/2, Y: info.Bounds.Y + info.Bounds.H/2})
 	} else {
@@ -311,11 +370,32 @@ func TestDashboardRecordsAndSettingsFlow(t *testing.T) {
 	}
 	waitForText(t, tester, "答题设置已更新")
 
-	// 5. 题库记录 -> 待处理详情自动轮询并停止
+	// 4.5 服务设置 Tab -> 保存监听设置
+	if err := tester.Click("服务设置"); err != nil {
+		t.Fatalf("切换服务设置 Tab 失败: %v", err)
+	}
+	waitForText(t, tester, "当前监听地址")
+	if err := tester.Click("保存服务设置"); err != nil {
+		t.Fatalf("点击保存服务设置失败: %v", err)
+	}
+	waitForText(t, tester, "重启应用后生效")
+
+	// 5. 题库记录 -> 本地时间戳不偏移 + 状态筛选 + 待处理详情自动轮询并停止
 	if err := tester.Click("题库记录"); err != nil {
 		t.Fatalf("切换题库记录失败: %v", err)
 	}
 	waitForText(t, tester, "等待处理的题目")
+	waitForText(t, tester, "2026-01-01 12:00:00")
+
+	if err := tester.Click("有重试"); err != nil {
+		t.Fatalf("点击有重试筛选失败: %v", err)
+	}
+	waitForText(t, tester, "共 1 条记录")
+	if err := tester.Click("全部"); err != nil {
+		t.Fatalf("切换回全部失败: %v", err)
+	}
+	waitForText(t, tester, "等待处理的题目")
+
 	if err := tester.Click("等待处理的题目"); err != nil {
 		t.Fatalf("点击待处理记录失败: %v", err)
 	}
@@ -331,7 +411,7 @@ func TestDashboardRecordsAndSettingsFlow(t *testing.T) {
 		t.Fatalf("记录完成后仍继续轮询: before=%d after=%d", afterDone, env.detailRequests.Load())
 	}
 
-	// 6. 重试记录详情展示与窄屏适配
+	// 6. 重试记录详情展示与窄屏卡片布局适配
 	if err := tester.Click("关闭"); err != nil {
 		t.Fatalf("关闭详情弹窗失败: %v", err)
 	}
@@ -346,6 +426,7 @@ func TestDashboardRecordsAndSettingsFlow(t *testing.T) {
 	if err := tester.Click("关闭"); err != nil {
 		t.Fatalf("窄屏下关闭弹窗失败: %v", err)
 	}
+	waitForText(t, tester, "#2")
 
 	// 校验响应式编程规范零违规
 	if u := tester.Untracked(); len(u) > 0 {
@@ -354,4 +435,74 @@ func TestDashboardRecordsAndSettingsFlow(t *testing.T) {
 	if o := tester.OwnedWrites(); len(o) > 0 {
 		t.Errorf("存在非法的信号写入: %v", o)
 	}
+}
+
+func saveSnapshot(t *testing.T, dir, name string, tester *ui.Tester) {
+	t.Helper()
+	tester.Advance(50 * time.Millisecond)
+	tester.Frame()
+	img := tester.Image()
+	f, err := os.Create(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestRenderVisualSnapshots 在设置 OCS_PREVIEW_DIR 时导出全页面渲染截图供视觉巡检。
+func TestRenderVisualSnapshots(t *testing.T) {
+	dir := os.Getenv("OCS_PREVIEW_DIR")
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	env := newMockEnv(t)
+	application := uiapp.New(uiapp.Options{
+		Client:         uiapp.NewHTTPClient(env.server.URL),
+		InitialPath:    "/",
+		DisablePolling: true,
+	})
+	tester := ui.NewTester(application.View(), 1180, 800)
+	defer tester.Close()
+
+	waitForText(t, tester, "累计 456 tokens")
+	saveSnapshot(t, dir, "01_dashboard_light", tester)
+	_ = tester.Click("深色")
+	saveSnapshot(t, dir, "02_dashboard_dark", tester)
+	_ = tester.Click("浅色")
+
+	_ = tester.Click("测试答题")
+	waitForText(t, tester, "示例单选题")
+	_ = tester.Click("示例单选题")
+	_ = tester.Click("开始测试")
+	waitForText(t, tester, "返回答案")
+	saveSnapshot(t, dir, "03_test_dialog", tester)
+	_ = tester.Click("关闭")
+
+	_ = tester.Click("题库记录")
+	waitForText(t, tester, "TCP 是面向连接的协议")
+	saveSnapshot(t, dir, "04_records_list", tester)
+
+	_ = tester.Click("TCP 是面向连接的协议")
+	waitForText(t, tester, "作答与重试记录")
+	saveSnapshot(t, dir, "05_records_detail", tester)
+	_ = tester.Click("关闭")
+
+	_ = tester.Click("系统设置")
+	waitForText(t, tester, "已配置的服务")
+	saveSnapshot(t, dir, "06_settings_services", tester)
+
+	_ = tester.Click("服务设置")
+	waitForText(t, tester, "当前监听地址")
+	saveSnapshot(t, dir, "07_settings_server", tester)
+
+	_ = tester.Click("题库记录")
+	waitForText(t, tester, "TCP 是面向连接的协议")
+	tester.Resize(410, 780)
+	saveSnapshot(t, dir, "08_records_narrow", tester)
 }

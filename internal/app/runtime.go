@@ -23,6 +23,7 @@ type Options struct {
 	Listen      string
 	Assets      fs.FS
 	FrontendDir string
+	Version     string
 }
 
 // Runtime 管理题库服务的存储、监听端口与 HTTP 服务器生命周期。
@@ -136,6 +137,7 @@ func Open(opts Options) (*Runtime, error) {
 		assets:   assets,
 		imageDir: images.dir,
 		address:  actualAddr,
+		version:  opts.Version,
 	}
 	go refreshModels(modelCatalog)
 	return &Runtime{
