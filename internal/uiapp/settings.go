@@ -51,7 +51,7 @@ func (a *App) renderSettingsPage() {
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.MaxWidth(1000),
+		s.MaxWidth(pageMaxWidth),
 		s.Shrink(0),
 		a.pagePadding(c),
 		s.Gap(16),
@@ -350,19 +350,19 @@ func (a *App) renderServicesTab(c *ui.Context, settingsSig *ui.Signal[*SettingsD
 							s.Hover(s.BorderColor(colorBorderHover)),
 							ui.Animate(trHover),
 						).Children(func() {
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(8)).Children(func() {
-								ui.Column().Style(s.Gap(4), s.Grow(1), s.MinWidth(0)).Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(10)).Children(func() {
+								ui.Column().Style(s.Gap(4), s.Grow(1), s.MinWidth(200)).Children(func() {
 									ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 										ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Semibold))
-										pillBadge(protocolLabelOf(data.Protocols, svc.Protocol), colorSubtle, s.Palette.TextMuted)
+										pillBadge(protocolLabelOf(data.Protocols, svc.Protocol), colorSubtle, s.Palette.TextMuted).Style(s.Shrink(0))
 										ui.Text(id).Style(styleMono, s.TextColor(s.Palette.TextMuted))
 										if svc.Protocol != "ollama-chat" && strings.TrimSpace(svc.APIKey) == "" {
-											pillBadge("未填密钥", colorWarnSoft, colorWarnText)
+											pillBadge("未填密钥", colorWarnSoft, colorWarnText).Style(s.Shrink(0))
 										}
 									})
 									ui.Text(urlText).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 								})
-								ui.Row().Style(s.Gap(8)).Children(func() {
+								ui.Row().Style(s.Gap(8), s.Shrink(0)).Children(func() {
 									ui.Button("编辑").OnClick(func() { startEdit(id, svc) })
 									ui.Button("删除").Style(s.TextColor(s.Palette.Danger)).OnClick(func() { askDeleteService(id, title) })
 								})

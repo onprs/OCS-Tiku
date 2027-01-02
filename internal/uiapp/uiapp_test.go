@@ -462,6 +462,25 @@ func TestWebResponsiveCenteringAndBreakpoints(t *testing.T) {
 		t.Fatalf("1920px 宽屏下内容区未在右侧主画布水平居中: 刷新按钮 bounds=%+v, rightGap=%.1f", refreshBtn.Bounds, rightGap)
 	}
 
+	// 1.5 1920px 宽屏下，三个一级页面的左边缘应完全对齐（统一 MaxWidth 1180），切页不发生水平跳动。
+	dashSub, ok := tester.Find("OCS 题库的运行概览与大模型解析数据统计。")
+	if !ok {
+		t.Fatal("未找到数据看板副标题")
+	}
+	if err := tester.Click("系统设置"); err != nil {
+		t.Fatalf("切换系统设置失败: %v", err)
+	}
+	waitForText(t, tester, "管理模型服务、选择答题模型并调整答题与监听参数。")
+	tester.Advance(200 * time.Millisecond)
+	tester.Frame()
+	settingsSub, ok := tester.Find("管理模型服务、选择答题模型并调整答题与监听参数。")
+	if !ok {
+		t.Fatal("未找到系统设置副标题")
+	}
+	if diff := dashSub.X - settingsSub.X; diff < -1 || diff > 1 {
+		t.Fatalf("宽屏切页左边缘不一致: dashboard.X=%.1f, settings.X=%.1f", dashSub.X, settingsSub.X)
+	}
+
 	// 2. 分屏 900x720（含 226px 侧边栏，实际内容区 674px < 720px）下，题库记录应自动切换卡片视图避免表格挤压。
 	if err := tester.Click("题库记录"); err != nil {
 		t.Fatalf("切换题库记录失败: %v", err)
@@ -475,6 +494,179 @@ func TestWebResponsiveCenteringAndBreakpoints(t *testing.T) {
 	tester.Resize(1280, 800)
 	tester.Advance(100 * time.Millisecond)
 	waitForText(t, tester, "请求时间")
+
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Errorf("存在未追踪的信号读取: %v", u)
+	}
+	if o := tester.OwnedWrites(); len(o) > 0 {
+		t.Errorf("存在非法的信号写入: %v", o)
+	}
+}
+
+func TestWebLayoutOverflowAndMobileTopNav(t *testing.T) {
+	longAnswer := "爱国#敬业#诚信#友善（用于校验表格列与窄屏卡片不溢出的超长多空解析答案文本）"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/info":
+			_ = json.NewEncoder(w).Encode(uiapp.AppInfo{
+				Version: "v0.3.0", Address: "127.0.0.1:8000", Host: "127.0.0.1", Port: 8000, AnswerConfigured: true,
+			})
+		case "/api/dashboard":
+			_ = json.NewEncoder(w).Encode(uiapp.DashboardData{})
+		case "/api/config":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"name": "OCS"}})
+		case "/api/records":
+			_ = json.NewEncoder(w).Encode(uiapp.RecordsResponse{
+				Records: []uiapp.RecordSummary{{
+					ID:             15,
+					Timestamp:      "2027-01-02T09:15:00",
+					Type:           "completion",
+					Status:         "complete",
+					ProcessedTitle: "社会主义核心价值观在公民个人层面的价值准则是哪些？",
+					Answer:         longAnswer,
+					RetryCount:     2,
+				}},
+				Total: 1, Page: 1, Pages: 1,
+			})
+		case "/api/settings":
+			_ = json.NewEncoder(w).Encode(uiapp.SettingsData{
+				Services: map[string]uiapp.ServiceConfig{
+					"siliconflow": {
+						Name:     "SiliconFlow（国际）",
+						Protocol: "openai-chat",
+						BaseURL:  "https://api.siliconflow.com/v1/chat/completions",
+					},
+				},
+				Protocols: []uiapp.ProtocolInfo{{ID: "openai-chat", Label: "OpenAI 兼容"}},
+			})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	application := uiapp.New(uiapp.Options{
+		Client:         uiapp.NewHTTPClient(srv.URL),
+		InitialPath:    "/records",
+		DisablePolling: true,
+	})
+	tester := ui.NewTester(application.View(), 768, 900)
+	defer tester.Close()
+
+	waitForText(t, tester, "2027-01-02 09:15:00")
+	tester.Advance(200 * time.Millisecond)
+	tester.Frame()
+
+	// 1. 768px 平板竖屏下：顶部导航应保持单行，且记录表格中超长答案与重试徽章不得覆盖右侧请求时间列。
+	brand768, ok := tester.Find("OCS 题库")
+	if !ok {
+		t.Fatal("768px 下未找到品牌标题")
+	}
+	theme768, ok := tester.AccessByRole(ui.RoleButton, "自动")
+	if !ok {
+		t.Fatal("768px 下未找到外观切换按钮")
+	}
+	navRec768, ok := tester.AccessByRole(ui.RoleButton, "题库记录")
+	if !ok {
+		t.Fatal("768px 下未找到题库记录导航按钮")
+	}
+	if diff := brand768.Y - navRec768.Bounds.Y; diff < -12 || diff > 12 {
+		t.Fatalf("768px 下顶部导航应为单行: brand=%+v, nav=%+v", brand768, navRec768.Bounds)
+	}
+	if diff := theme768.Bounds.Y - navRec768.Bounds.Y; diff < -12 || diff > 12 {
+		t.Fatalf("768px 下外观按钮应与导航同行: theme=%+v, nav=%+v", theme768.Bounds, navRec768.Bounds)
+	}
+
+	ansRect, ok := tester.Find(longAnswer)
+	if !ok {
+		t.Fatal("768px 下未找到长答案徽章")
+	}
+	retryRect, ok := tester.Find("重试 2 次")
+	if !ok {
+		t.Fatal("768px 下未找到重试徽章")
+	}
+	timeRect, ok := tester.Find("2027-01-02 09:15:00")
+	if !ok {
+		t.Fatal("768px 下未找到请求时间")
+	}
+	if ansRect.X+ansRect.W > retryRect.X {
+		t.Fatalf("768px 表格长答案覆盖了重试徽章: ans=%+v, retry=%+v", ansRect, retryRect)
+	}
+	if retryRect.X+retryRect.W > timeRect.X {
+		t.Fatalf("768px 表格解析结果列侵入了请求时间列: retry=%+v, time=%+v", retryRect, timeRect)
+	}
+
+	// 2. 360x800 手机窄屏下：顶部导航应为紧凑两行（绝不掉出第 3 行），且卡片内长答案不超出卡片右内边距。
+	tester.Resize(360, 800)
+	tester.Advance(150 * time.Millisecond)
+	tester.Frame()
+
+	brand360, _ := tester.Find("OCS 题库")
+	theme360, _ := tester.AccessByRole(ui.RoleButton, "自动")
+	navDash360, _ := tester.AccessByRole(ui.RoleButton, "数据看板")
+	navSet360, _ := tester.AccessByRole(ui.RoleButton, "系统设置")
+	if diff := brand360.Y - theme360.Bounds.Y; diff < -12 || diff > 12 {
+		t.Fatalf("360px 下品牌标题与外观按钮应同处第 1 行: brand=%+v, theme=%+v", brand360, theme360.Bounds)
+	}
+	if diff := navDash360.Bounds.Y - navSet360.Bounds.Y; diff < -4 || diff > 4 {
+		t.Fatalf("360px 下三个导航按钮应同处第 2 行: dash=%+v, settings=%+v", navDash360.Bounds, navSet360.Bounds)
+	}
+	if navDash360.Bounds.Y <= brand360.Y {
+		t.Fatalf("360px 下导航行应位于品牌行下方: brand=%+v, dash=%+v", brand360, navDash360.Bounds)
+	}
+
+	ansMobile, ok := tester.Find(longAnswer)
+	if !ok {
+		t.Fatal("360px 下未找到长答案徽章")
+	}
+	if ansMobile.X+ansMobile.W > 360-16 {
+		t.Fatalf("360px 窄屏卡片长答案溢出页面右内边距: ans=%+v", ansMobile)
+	}
+
+	// 3. 360px 窄屏下打开测试答题弹窗，副标题不得与右侧“关闭”按钮重叠。
+	if err := tester.Click("测试答题"); err != nil {
+		t.Fatalf("点击测试答题失败: %v", err)
+	}
+	waitForText(t, tester, "直接向本地题库接口发起一次完整答题请求并写入记录。")
+	tester.Advance(200 * time.Millisecond)
+	tester.Frame()
+	dlgSub, ok := tester.Find("直接向本地题库接口发起一次完整答题请求并写入记录。")
+	if !ok {
+		t.Fatal("未找到测试答题弹窗副标题")
+	}
+	closeBtn, ok := tester.AccessByRole(ui.RoleButton, "关闭")
+	if !ok {
+		t.Fatal("未找到测试答题弹窗关闭按钮")
+	}
+	if dlgSub.X+dlgSub.W > closeBtn.Bounds.X {
+		t.Fatalf("360px 弹窗副标题与关闭按钮发生水平重叠: sub=%+v, close=%+v", dlgSub, closeBtn.Bounds)
+	}
+	if err := tester.Click("关闭"); err != nil {
+		t.Fatalf("关闭测试答题弹窗失败: %v", err)
+	}
+
+	// 4. 360px 窄屏下进入系统设置，服务名称不应被右侧操作按钮挤压成多行窄条。
+	if err := tester.Click("系统设置"); err != nil {
+		t.Fatalf("切换系统设置失败: %v", err)
+	}
+	waitForText(t, tester, "SiliconFlow（国际）")
+	tester.Advance(200 * time.Millisecond)
+	tester.Frame()
+	svcTitle, ok := tester.Find("SiliconFlow（国际）")
+	if !ok {
+		t.Fatal("未找到服务名称")
+	}
+	editBtn, ok := tester.AccessByRole(ui.RoleButton, "编辑")
+	if !ok {
+		t.Fatal("未找到编辑按钮")
+	}
+	if svcTitle.H > 28 {
+		t.Fatalf("360px 下服务名称被挤压折行: bounds=%+v", svcTitle)
+	}
+	if editBtn.Bounds.Y < svcTitle.Y+svcTitle.H {
+		t.Fatalf("360px 下编辑按钮未自动换到服务信息下方: title=%+v, edit=%+v", svcTitle, editBtn.Bounds)
+	}
 
 	if u := tester.Untracked(); len(u) > 0 {
 		t.Errorf("存在未追踪的信号读取: %v", u)

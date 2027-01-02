@@ -128,8 +128,8 @@ func (a *App) renderTestQuestionDialog(c *ui.Context) {
 			}),
 		)
 
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Column().Style(s.Gap(2)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
 				ui.Text("测试答题").Style(styleCardTitle)
 				ui.Text("直接向本地题库接口发起一次完整答题请求并写入记录。").Style(styleHintText)
 			})

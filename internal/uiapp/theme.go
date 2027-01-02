@@ -140,14 +140,16 @@ var (
 )
 
 func pillBadge(text string, bg, fg s.Color) ui.Element {
-	return ui.Box().Style(
+	return ui.Row().Style(
 		s.Background(bg),
 		s.Radius(999),
 		s.Padding(2, 8),
 		s.Align(s.Center),
 		s.Justify(s.Center),
+		s.MaxWidth(s.Fill),
+		s.MinWidth(0),
 	).Children(func() {
-		ui.Text(text).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(fg), s.NoWrap(true))
+		ui.Text(text).Style(s.FontSize(11), s.FontWeight(s.Medium), s.TextColor(fg), s.SingleLine(true))
 	})
 }
 

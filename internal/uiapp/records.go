@@ -159,9 +159,11 @@ func (a *App) renderRecordsPage() {
 		return a.contentWidth(c) < 720
 	})
 
+	recordTableCols := s.Tracks(s.Fixed(48), s.Fr(5), s.Fixed(72), s.Fr(4), s.Fixed(148))
+
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.MaxWidth(1180),
+		s.MaxWidth(pageMaxWidth),
 		s.Shrink(0),
 		a.pagePadding(c),
 		s.Gap(16),
@@ -202,7 +204,7 @@ func (a *App) renderRecordsPage() {
 			ui.Show(func() bool { return !narrow.Get() }, func() {
 				ui.Box().Style(
 					s.Width(s.Fill),
-					s.Columns(s.Tracks(s.Fixed(52), s.Fr(3), s.Fixed(76), s.Fr(2), s.Fixed(152))),
+					s.Columns(recordTableCols),
 					s.Background(colorSubtle),
 					s.BorderWidth(0, 0, 1, 0),
 					s.BorderColor(colorBorder),
@@ -210,7 +212,7 @@ func (a *App) renderRecordsPage() {
 					s.Gap(12),
 				).Children(func() {
 					for _, col := range []string{"ID", "题目", "题型", "解析结果", "请求时间"} {
-						ui.Text(col).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
+						ui.Text(col).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					}
 				})
 			})
@@ -250,7 +252,7 @@ func (a *App) renderRecordsPage() {
 
 						renderResultBadges := func() {
 							if record.Status == "pending" {
-								ui.Text("处理中...").Style(s.FontSize(12), s.Italic(true), s.TextColor(s.Palette.TextMuted))
+								ui.Text("处理中...").Style(s.FontSize(12), s.Italic(true), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 								return
 							}
 							ans := record.Answer
@@ -263,7 +265,7 @@ func (a *App) renderRecordsPage() {
 								pillBadge(ans, colorSuccessSoft, colorSuccessText)
 							}
 							if record.RetryCount > 0 {
-								pillBadge(fmt.Sprintf("重试 %d 次", record.RetryCount), colorWarnSoft, colorWarnText)
+								pillBadge(fmt.Sprintf("重试 %d 次", record.RetryCount), colorWarnSoft, colorWarnText).Style(s.Shrink(0))
 							}
 						}
 
@@ -282,21 +284,21 @@ func (a *App) renderRecordsPage() {
 								openDetail(record.ID)
 							}).Children(func() {
 								ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
-									ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-										ui.Text(fmt.Sprintf("#%d", record.ID)).Style(styleMono, s.TextColor(s.Palette.TextMuted))
-										pillBadge(questionTypeLabel(record.Type), colorSubtle, s.Palette.Text)
+									ui.Row().Style(s.Gap(8), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+										ui.Text(fmt.Sprintf("#%d", record.ID)).Style(styleMono, s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
+										pillBadge(questionTypeLabel(record.Type), colorSubtle, s.Palette.Text).Style(s.Shrink(0))
 									})
-									ui.Text(formatTimestamp(record.Timestamp)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
+									ui.Text(formatTimestamp(record.Timestamp)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
 								})
 								ui.Text(titleText).Style(s.FontSize(13), s.FontWeight(s.Medium), s.MaxLines(2))
-								ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(renderResultBadges)
+								ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(renderResultBadges)
 							})
 							continue
 						}
 
 						ui.Box().Style(
 							s.Width(s.Fill),
-							s.Columns(s.Tracks(s.Fixed(52), s.Fr(3), s.Fixed(76), s.Fr(2), s.Fixed(152))),
+							s.Columns(recordTableCols),
 							s.Align(s.Center),
 							s.Padding(12, 16),
 							s.Gap(12),
@@ -309,12 +311,12 @@ func (a *App) renderRecordsPage() {
 						).OnClick(func() {
 							openDetail(record.ID)
 						}).Children(func() {
-							ui.Text(fmt.Sprintf("%d", record.ID)).Style(styleMono, s.TextColor(s.Palette.TextMuted))
-							ui.Text(titleText).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true))
-							ui.Row().Style(s.Align(s.Center)).Children(func() {
-								pillBadge(questionTypeLabel(record.Type), colorSubtle, s.Palette.Text)
+							ui.Text(fmt.Sprintf("%d", record.ID)).Style(styleMono, s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+							ui.Text(titleText).Style(s.FontSize(13), s.FontWeight(s.Medium), s.SingleLine(true), s.MinWidth(0))
+							ui.Row().Style(s.Align(s.Center), s.MinWidth(0)).Children(func() {
+								pillBadge(questionTypeLabel(record.Type), colorSubtle, s.Palette.Text).Style(s.Shrink(0))
 							})
-							ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(renderResultBadges)
+							ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Overflow(s.Clip), s.Gap(6), s.Align(s.Center)).Children(renderResultBadges)
 							ui.Text(formatTimestamp(record.Timestamp)).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.NoWrap(true))
 						})
 					}
@@ -374,8 +376,8 @@ func (a *App) renderRecordsPage() {
 					return s.Length(h)
 				}),
 			)
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-				ui.Column().Style(s.Gap(2)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
+				ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
 					ui.Text("题目解析详情").Style(styleCardTitle)
 					ui.Text(func() string {
 						return fmt.Sprintf("记录编号：%d", selectedID.Get())
@@ -551,9 +553,9 @@ func (a *App) renderRecordDetailBody(c *ui.Context, item *RecordDetail) {
 					call := callItem
 					ui.Column().Style(styleSectionCard, s.Width(s.Fill), s.Gap(4)).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(8)).Children(func() {
-							ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-								pillBadge(callSlotLabel(call.Slot), colorCard, s.Palette.Text)
-								ui.Text(call.Model).Style(styleMono, s.TextColor(s.Palette.TextMuted))
+							ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+								pillBadge(callSlotLabel(call.Slot), colorCard, s.Palette.Text).Style(s.Shrink(0))
+								ui.Text(call.Model).Style(styleMono, s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 							})
 							ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 								ui.Text(fmt.Sprintf("Token %d / %d", call.PromptTokens, call.CompletionTokens)).Style(styleHintText)

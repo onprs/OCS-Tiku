@@ -80,7 +80,7 @@ func (a *App) renderDashboardPage() {
 
 	ui.Column().Style(
 		s.Width(s.Fill),
-		s.MaxWidth(1180),
+		s.MaxWidth(pageMaxWidth),
 		s.Shrink(0),
 		a.pagePadding(c),
 		s.Gap(16),
@@ -254,7 +254,7 @@ func (a *App) renderDashboardPage() {
 				s.Wrap(true),
 				s.Gap(10),
 			).Children(func() {
-				ui.Column().Style(s.Gap(2)).Children(func() {
+				ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(200)).Children(func() {
 					ui.Text("OCS 题库配置").Style(styleCardTitle)
 					ui.Text("复制后在 OCS 脚本全局设置 → 题库配置中粘贴并保存即可。").Style(styleHintText)
 				})

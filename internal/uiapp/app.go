@@ -99,6 +99,8 @@ var navItems = []navItem{
 const (
 	sidebarWidth      float32 = 226
 	compactBreakpoint float32 = 820
+	topNavTwoRowWidth float32 = 540
+	pageMaxWidth      float32 = 1180
 )
 
 func (a *App) contentWidth(c *ui.Context) float32 {
@@ -280,7 +282,7 @@ func (a *App) renderWindowTitleStrip(ctx *ui.Context) {
 	})
 }
 
-func (a *App) renderNavButton(item navItem, fullWidth bool) {
+func (a *App) renderCompactNavButton(item navItem, grow bool) {
 	hovered := ui.NewSignal(false)
 	isActive := func() bool {
 		cur := a.router.Path()
@@ -299,48 +301,76 @@ func (a *App) renderNavButton(item navItem, fullWidth bool) {
 		return s.Transparent
 	}
 
+	el := ui.Row().Style(
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Gap(5),
+		s.Padding(6, 10),
+		s.Radius(7),
+		s.Cursor(s.CursorPointer),
+		s.Background(navBg),
+		s.Pressed(s.Scale(0.97)),
+		ui.Animate(trHover),
+	)
+	if grow {
+		el.Style(s.Grow(1), s.MinWidth(0))
+	}
+	el.Role(ui.RoleButton).Label(item.title).OnHover(func(in bool) {
+		hovered.Set(in)
+	}).OnClick(func() {
+		a.Navigate(item.path)
+	}).Children(func() {
+		ui.Icon(item.icon).Style(
+			s.Width(14),
+			s.Height(14),
+			s.Shrink(0),
+			s.TextColor(func() s.Color {
+				if isActive() {
+					return colorAccentText
+				}
+				return s.Palette.TextMuted
+			}),
+		)
+		ui.Text(item.title).Style(
+			s.FontSize(13),
+			s.SingleLine(true),
+			s.TextColor(func() s.Color {
+				if isActive() {
+					return colorAccentText
+				}
+				return s.Palette.Text
+			}),
+			s.FontWeight(func() s.Weight {
+				if isActive() {
+					return s.Semibold
+				}
+				return s.Regular
+			}),
+		)
+	})
+}
+
+func (a *App) renderNavButton(item navItem, fullWidth bool) {
 	if !fullWidth {
-		ui.Row().Style(
-			s.Align(s.Center),
-			s.Gap(5),
-			s.Padding(6, 10),
-			s.Radius(7),
-			s.Cursor(s.CursorPointer),
-			s.Background(navBg),
-			s.Pressed(s.Scale(0.97)),
-			ui.Animate(trHover),
-		).Role(ui.RoleButton).Label(item.title).OnHover(func(in bool) {
-			hovered.Set(in)
-		}).OnClick(func() {
-			a.Navigate(item.path)
-		}).Children(func() {
-			ui.Icon(item.icon).Style(
-				s.Width(14),
-				s.Height(14),
-				s.TextColor(func() s.Color {
-					if isActive() {
-						return colorAccentText
-					}
-					return s.Palette.TextMuted
-				}),
-			)
-			ui.Text(item.title).Style(
-				s.FontSize(13),
-				s.TextColor(func() s.Color {
-					if isActive() {
-						return colorAccentText
-					}
-					return s.Palette.Text
-				}),
-				s.FontWeight(func() s.Weight {
-					if isActive() {
-						return s.Semibold
-					}
-					return s.Regular
-				}),
-			)
-		})
+		a.renderCompactNavButton(item, false)
 		return
+	}
+	hovered := ui.NewSignal(false)
+	isActive := func() bool {
+		cur := a.router.Path()
+		if item.path == "/" {
+			return cur == "/" || cur == ""
+		}
+		return cur == item.path
+	}
+	navBg := func() s.Color {
+		if isActive() {
+			return colorAccentSoft
+		}
+		if hovered.Get() {
+			return s.Palette.SurfaceHover
+		}
+		return s.Transparent
 	}
 
 	ui.Row().Style(
@@ -500,7 +530,43 @@ func (a *App) renderSidebar(ctx *ui.Context, applyTheme func()) {
 }
 
 func (a *App) renderTopNav(ctx *ui.Context, applyTheme func()) {
-	ui.Row().Style(
+	twoRow := ui.NewMemo(func() bool {
+		return ctx.Size().Get().Width < topNavTwoRowWidth
+	})
+
+	renderBrand := func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Shrink(0)).Children(func() {
+			ui.Box().Style(
+				s.Width(24),
+				s.Height(24),
+				s.Radius(6),
+				s.Background(s.Palette.Accent),
+				s.Align(s.Center),
+				s.Justify(s.Center),
+			).Children(func() {
+				ui.Icon(iconBrand).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.AccentText))
+			})
+			ui.Text("OCS 题库").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text), s.NoWrap(true))
+		})
+	}
+
+	renderThemeToggle := func() {
+		ui.Button(func() string {
+			switch a.themeMode.Get() {
+			case 1:
+				return "浅色"
+			case 2:
+				return "深色"
+			default:
+				return "自动"
+			}
+		}).Style(s.Padding(5, 8), s.FontSize(12), s.Shrink(0)).OnClick(func() {
+			a.themeMode.Set((a.themeMode.Peek() + 1) % 3)
+			applyTheme()
+		})
+	}
+
+	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Background(colorSidebar),
 		s.BorderWidth(0, 0, 1, 0),
@@ -515,39 +581,26 @@ func (a *App) renderTopNav(ctx *ui.Context, applyTheme func()) {
 		s.PaddingBottom(10),
 		s.PaddingX(14),
 		s.Gap(8),
-		s.Align(s.Center),
-		s.Justify(s.SpaceBetween),
-		s.Wrap(true),
 	).DragWindow().Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Box().Style(
-				s.Width(24),
-				s.Height(24),
-				s.Radius(6),
-				s.Background(s.Palette.Accent),
-				s.Align(s.Center),
-				s.Justify(s.Center),
-			).Children(func() {
-				ui.Icon(iconBrand).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.AccentText))
+		ui.Show(twoRow, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+				renderBrand()
+				renderThemeToggle()
 			})
-			ui.Text("OCS 题库").Style(s.FontSize(15), s.FontWeight(s.Bold), s.TextColor(s.Palette.Text))
-		})
-		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-			for _, item := range navItems {
-				a.renderNavButton(item, false)
-			}
-			ui.Button(func() string {
-				switch a.themeMode.Get() {
-				case 1:
-					return "浅色"
-				case 2:
-					return "深色"
-				default:
-					return "自动"
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+				for _, item := range navItems {
+					a.renderCompactNavButton(item, true)
 				}
-			}).Style(s.Padding(5, 8), s.FontSize(12)).OnClick(func() {
-				a.themeMode.Set((a.themeMode.Peek() + 1) % 3)
-				applyTheme()
+			})
+		}, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+				renderBrand()
+				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+					for _, item := range navItems {
+						a.renderCompactNavButton(item, false)
+					}
+					renderThemeToggle()
+				})
 			})
 		})
 	})
